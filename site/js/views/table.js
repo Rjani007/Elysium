@@ -3,9 +3,12 @@
 // realtime channel, and the database's row level security decides what each browser is sent.
 
 import { sb, q, call, currentUser, syncClock } from '../supa.js';
-import { el, fail, toast, stored, compareNames, initials, confirmDialog, promptDialog, fmtTime } from '../util.js';
+import {
+  el, fail, toast, stored, compareNames, initials, confirmDialog, promptDialog, fmtTime, ifChanged, patchChildren, same, swap,
+} from '../util.js';
+import { goLive, liveRows, oneAtATime } from '../live.js';
 import { go } from '../main.js';
-import { sheetView } from '../sheet.js';
+import { sheetView, sheetArrived } from '../sheet.js';
 import { rollCard } from '../dice.js';
 import { musicDock } from '../music.js';
 import { npcCard, openHandout, editNpc, editHandout, HANDOUT_ICON } from '../library.js';
@@ -32,29 +35,49 @@ export async function render(root, tableId) {
   syncClock().catch(() => {});
 
   const s = {
-    rolls: new Map(), roster: [], characters: [], npcs: [], handouts: [], secrets: new Map(),
+    rolls: liveRows(FEED_SIZE), messages: liveRows(CHAT_SIZE), roster: [], characters: [], npcs: [], handouts: [], secrets: new Map(),
     reveals: [], tables: [], members: [], tableState: null, presence: [], tracks: [],
     active: stored(`as:${tableId}`) || null, // ST: 'npc:<id>' | '<character id>' | null
     tray: { traits: [], modifier: 0, specialty: '', surge: false, difficulty: '', private: false, label: '', pool: 2, hunger: 0, rouseFirst: 0, showName: false },
     reroll: null, sideTab: stored('side-tab') || 'coterie', mobileTab: 'feed', spotlightSeen: 0,
-    messages: new Map(), storytellers: [], unread: false,
+    storytellers: [], unread: false,
   };
-  let sheet = null;
+  let sheet = null, gone = false;
 
   // ---------- data ----------
 
-  async function loadRolls() {
-    const rows = await q(sb.from('rolls').select('*').eq('table_id', tableId).order('created_at', { ascending: false }).limit(FEED_SIZE));
-    s.rolls = new Map(rows.reverse().map((r) => [r.id, r]));
-  }
-  async function loadRoster() {
-    s.roster = await call('table_roster', { p_table: tableId });
-  }
-  async function loadCharacters() {
+  // When the live feed last brought each character and the table's state: a page asked for
+  // before that is older, and must not put it back.
+  const heard = new Map();
+  const heardSince = (id, asked) => (heard.get(id) ?? 0) >= asked;
+
+  const newest = (from, limit) => async () =>
+    (await q(sb.from(from).select('*').eq('table_id', tableId).order('created_at', { ascending: false }).limit(limit))).reverse();
+  const loadRolls = () => s.rolls.load(newest('rolls', FEED_SIZE));
+  const loadMessages = () => s.messages.load(newest('messages', CHAT_SIZE));
+  const loadRoster = oneAtATime(async () => {
+    try {
+      s.roster = await call('table_roster', { p_table: tableId });
+    } catch (err) {
+      if (err.temporary) throw err;
+      s.roster = []; // refused: this player isn't at the table any more
+    }
+  });
+  const loadCharacters = oneAtATime(async () => {
+    const asked = Date.now();
     const query = sb.from('characters').select('*').eq('chronicle_id', chronicleId);
-    s.characters = (await q(isST ? query : query.eq('owner_id', me.id))).sort((a, b) => compareNames(a.name, b.name));
+    s.characters = (await q(isST ? query : query.eq('owner_id', me.id))).map((row) => {
+      const held = s.characters.find((c) => c.id === row.id);
+      if (held && !heardSince(row.id, asked)) takeIn(held, row, asked);
+      return held || row;
+    }).sort((a, b) => compareNames(a.name, b.name));
+  });
+  // a character stays the same object while the page is open: the sheet on screen writes into it
+  function takeIn(c, { data, ...rest }, since = null) {
+    Object.assign(c, rest);
+    if (data) sheetArrived(c, data, since); // the live feed leaves out a long sheet that didn't change
   }
-  async function loadLibrary() {
+  const loadLibrary = oneAtATime(async () => {
     const [npcs, handouts, reveals] = await Promise.all([
       q(sb.from('npcs').select('*').eq('chronicle_id', chronicleId)),
       q(sb.from('handouts').select('*').eq('chronicle_id', chronicleId).order('created_at', { ascending: false })),
@@ -67,7 +90,7 @@ export async function render(root, tableId) {
       const secrets = await q(sb.from('npc_secrets').select('*').eq('chronicle_id', chronicleId));
       s.secrets = new Map(secrets.map((x) => [x.npc_id, x]));
     }
-  }
+  });
   async function loadStoryteller() {
     if (!isST) return;
     const [tables, members, tracks] = await Promise.all([
@@ -80,11 +103,9 @@ export async function render(root, tableId) {
     s.tracks = tracks;
   }
   async function loadState() {
-    s.tableState = (await q(sb.from('table_state').select('*').eq('table_id', tableId)))[0] || null;
-  }
-  async function loadMessages() {
-    const rows = await q(sb.from('messages').select('*').eq('table_id', tableId).order('created_at', { ascending: false }).limit(CHAT_SIZE));
-    s.messages = new Map(rows.reverse().map((m) => [m.id, m]));
+    const asked = Date.now();
+    const [row] = await q(sb.from('table_state').select('*').eq('table_id', tableId));
+    if (!heardSince(tableId, asked)) s.tableState = row || null;
   }
   // everyone at the table can whisper to the storytellers, so everyone loads who they are
   async function loadStorytellers() {
@@ -186,7 +207,14 @@ export async function render(root, tableId) {
 
   // ---------- sheet pane ----------
 
-  function drawSheetPane() {
+  const drawSheetPane = ifChanged(() => {
+    const c = activeCharacter(), npc = activeNpc();
+    return [
+      c && [c.id, c.name, c.portrait_path], // the sheet itself keeps up on its own
+      npc && [npc, s.secrets.get(npc.id), namedHere(npc)],
+      isST ? [s.active, s.npcs.map((n) => [n.id, n.name]), s.roster] : !c && s.characters.map((ch) => [ch.id, ch.name]),
+    ];
+  }, () => {
     sheet?.destroy();
     sheet = null;
     const parts = [];
@@ -243,7 +271,7 @@ export async function render(root, tableId) {
       }, 'Play a different character'));
     }
     sheetPane.replaceChildren(...parts);
-  }
+  });
 
   // ---------- dice tray ----------
 
@@ -288,6 +316,78 @@ export async function render(root, tableId) {
     showTab('feed');
   }
 
+  // The tray's controls are made once and then only brought up to date, so a roll, a message or
+  // someone else's change to the sheet never interrupts what is being typed in one of them.
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, Number(v) || 0));
+  const say = (node, text) => { if (node.textContent !== text) node.textContent = text; };
+  const fill = (input, v) => { if (input !== document.activeElement && input.value !== String(v)) input.value = v; };
+  const numberBox = (label, min, max, attrs, onInput) => {
+    const n = el('input', { type: 'number', min, max, class: 'num', 'aria-label': label, ...attrs });
+    n.addEventListener('input', () => { onInput(n.value); drawTray(); });
+    n.addEventListener('blur', () => drawTray()); // shows the number that will be rolled, now that typing is over
+    return n;
+  };
+  const checkBox = (title, onChange) => {
+    const box = el('input', { type: 'checkbox', onchange: () => { onChange(box.checked); drawTray(); } });
+    const text = el('span');
+    return { node: el('label', { class: 'check small', title }, box, text), show(on, label) { box.checked = on; say(text, label); } };
+  };
+
+  const freeText = el('span', { class: 'small' });
+  const freeDice = numberBox('Number of dice', 1, 30, {}, (v) => { s.tray.pool = clamp(v, 0, 30); });
+  const freePool = el('label', { class: 'free-pool' }, freeText, freeDice, el('span', { class: 'small' }, 'dice'));
+  const clearPool = el('button', { class: 'link-btn small', onclick: () => { Object.assign(s.tray, { traits: [], specialty: '', surge: false }); sheet?.redraw(); drawTray(); } }, 'clear');
+  const poolRow = el('div', { class: 'tray-pool' });
+  const drawPool = ifChanged(() => {
+    const c = activeCharacter();
+    return [!!c, c && s.tray.traits.map((k) => [k, traitInfo(c.data, k)])];
+  }, () => {
+    const c = activeCharacter();
+    say(freeText, c ? 'Pick traits on your sheet, or roll' : 'Roll');
+    patchChildren(poolRow, c && s.tray.traits.length ? [
+      s.tray.traits.map((k) => {
+        const info = traitInfo(c.data, k);
+        return el('button', { class: 'chip chip-trait', onclick: () => togglePick(k), title: 'Remove' }, `${info.name} ${info.value}`, el('span', { class: 'chip-x' }, '✕'));
+      }), clearPool,
+    ] : [freePool]);
+  });
+
+  const modifierText = el('span', { class: 'small' });
+  const stepModifier = (by) => { s.tray.modifier = clamp(s.tray.modifier + by, -10, 10); drawTray(); };
+  const modifier = el('span', { class: 'stepper', 'aria-label': 'Bonus or penalty dice' },
+    el('button', { class: 'icon-btn small', 'aria-label': 'One die fewer', onclick: () => stepModifier(-1) }, '−'),
+    modifierText,
+    el('button', { class: 'icon-btn small', 'aria-label': 'One die more', onclick: () => stepModifier(1) }, '+'));
+  const specialty = el('select', { 'aria-label': 'Specialty', onchange: () => { s.tray.specialty = specialty.value; drawTray(); } });
+  const drawSpecialties = ifChanged(skillSpecialties, () => {
+    const specs = skillSpecialties();
+    specialty.replaceChildren(el('option', { value: '' }, 'No specialty'), ...specs.map((x) => el('option', { value: x }, `+1 ${x}`)));
+    specialty.hidden = !specs.length;
+  });
+  const surge = checkBox('Make a Rouse check, then add dice', (on) => { s.tray.surge = on; });
+  const hungerDice = numberBox('Hunger dice', 0, 5, {}, (v) => { s.tray.hunger = clamp(v, 0, 5); });
+  const hungerField = el('label', { class: 'small inline-field' }, 'Hunger', hungerDice);
+  const difficulty = numberBox('Difficulty, if you know it', 1, 15, { placeholder: '–' }, (v) => { s.tray.difficulty = v; });
+  const priv = checkBox(isST ? 'Only storytellers see it' : 'Only you and the storytellers see it', (on) => { s.tray.private = on; });
+  const showName = checkBox('Players see the name on this roll; the NPC’s card stays hidden', (on) => { s.tray.showName = on; });
+  const rouseFirst = checkBox(null, () => { s.tray.rouseFirst = 0; });
+  const rollLabel = el('input', {
+    placeholder: 'What for? (optional)', maxlength: 120, class: 'grow', 'aria-label': 'What the roll is for',
+    oninput: () => { s.tray.label = rollLabel.value; },
+    onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); rollNow(); } },
+  });
+  const rollBtn = el('button', { class: 'btn btn-primary btn-roll', onclick: () => rollNow() });
+  const quick = el('div', { class: 'row wrap quick' },
+    el('button', { class: 'btn btn-small', onclick: () => rouse(), title: 'One die: 6 or more and Hunger stays' }, '🩸 Rouse'),
+    el('button', { class: 'btn btn-small', onclick: () => tracker('willpower'), title: 'Your undamaged Willpower' }, 'Willpower'),
+    el('button', { class: 'btn btn-small', onclick: () => tracker('frenzy'), title: 'Willpower plus a third of Humanity' }, 'Resist frenzy'),
+    el('button', { class: 'btn btn-small', onclick: () => remorse(), title: 'At the end of a session with Stains' }, 'Remorse'));
+  tray.append(poolRow,
+    el('div', { class: 'row wrap tray-options' }, modifier, specialty, surge.node, hungerField,
+      el('label', { class: 'small inline-field' }, 'Difficulty', difficulty), priv.node, showName.node, rouseFirst.node),
+    el('div', { class: 'row tray-go' }, rollLabel, rollBtn),
+    quick);
+
   function drawTray() {
     const c = activeCharacter();
     const npc = activeNpc();
@@ -296,91 +396,50 @@ export async function render(root, tableId) {
     const preview = usingTraits
       ? poolPreview(c.data, { traits: t.traits, modifier: t.modifier, specialty: t.specialty, surge: t.surge })
       : { pool: Math.max(1, Math.min(30, Number(t.pool) + Number(t.modifier) + (t.specialty ? 1 : 0))), hunger: c ? Math.min(hungerOf(c.data), Number(t.pool) || 1) : npc ? (s.secrets.get(npc.id)?.hunger ?? 0) : Number(t.hunger) || 0 };
-    preview.hunger = Math.min(preview.hunger, preview.pool);
+    const hungry = Math.min(preview.hunger, preview.pool);
 
-    const chips = usingTraits
-      ? t.traits.map((k) => {
-        const info = traitInfo(c.data, k);
-        return el('button', { class: 'chip chip-trait', onclick: () => togglePick(k), title: 'Remove' }, `${info.name} ${info.value}`, el('span', { class: 'chip-x' }, '✕'));
-      })
-      : [el('label', { class: 'free-pool' }, el('span', { class: 'small' }, c ? 'Pick traits on your sheet, or roll' : 'Roll'),
-        (() => {
-          const n = el('input', { type: 'number', min: 1, max: 30, value: t.pool, class: 'num', 'aria-label': 'Number of dice' });
-          n.addEventListener('input', () => { t.pool = Math.max(0, Math.min(30, Number(n.value) || 0)); drawRollButton(); });
-          return n;
-        })(), el('span', { class: 'small' }, 'dice'))];
-
-    const specs = skillSpecialties();
-    const modifier = el('span', { class: 'stepper', 'aria-label': 'Bonus or penalty dice' },
-      el('button', { class: 'icon-btn small', 'aria-label': 'One die fewer', onclick: () => { t.modifier = Math.max(-10, t.modifier - 1); drawTray(); } }, '−'),
-      el('span', { class: 'small' }, t.modifier > 0 ? `+${t.modifier}` : String(t.modifier)),
-      el('button', { class: 'icon-btn small', 'aria-label': 'One die more', onclick: () => { t.modifier = Math.min(10, t.modifier + 1); drawTray(); } }, '+'));
-    const specialty = specs.length ? (() => {
-      const sel = el('select', { 'aria-label': 'Specialty' }, el('option', { value: '' }, 'No specialty'), specs.map((x) => el('option', { value: x, selected: x === t.specialty }, `+1 ${x}`)));
-      sel.addEventListener('change', () => { t.specialty = sel.value; drawTray(); });
-      return sel;
-    })() : null;
+    drawPool();
+    fill(freeDice, t.pool);
+    say(modifierText, t.modifier > 0 ? `+${t.modifier}` : String(t.modifier));
+    drawSpecialties();
+    specialty.value = t.specialty;
     const surgeN = c ? surgeDice(c.data) : 0;
-    const surge = c && usingTraits && surgeN > 0 && t.traits.some((k) => k.startsWith('attr:')) ? el('label', { class: 'check small', title: 'Make a Rouse check, then add dice' },
-      el('input', { type: 'checkbox', checked: t.surge, onchange: (e) => { t.surge = e.target.checked; drawTray(); } }), `Blood Surge +${surgeN}`) : null;
-    const hungerInput = !c && !npc ? (() => {
-      const h = el('input', { type: 'number', min: 0, max: 5, value: t.hunger, class: 'num', 'aria-label': 'Hunger dice' });
-      h.addEventListener('input', () => { t.hunger = Math.max(0, Math.min(5, Number(h.value) || 0)); drawRollButton(); });
-      return el('label', { class: 'small inline-field' }, 'Hunger', h);
-    })() : null;
-    const difficulty = el('input', { type: 'number', min: 1, max: 15, value: t.difficulty, placeholder: '–', class: 'num', 'aria-label': 'Difficulty, if you know it' });
-    difficulty.addEventListener('input', () => { t.difficulty = difficulty.value; });
-    const label = el('input', { value: t.label, placeholder: 'What for? (optional)', maxlength: 120, class: 'grow', 'aria-label': 'What the roll is for' });
-    label.addEventListener('input', () => { t.label = label.value; });
-    label.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); rollNow(); } });
-    const priv = el('label', { class: 'check small', title: isST ? 'Only storytellers see it' : 'Only you and the storytellers see it' },
-      el('input', { type: 'checkbox', checked: t.private, onchange: (e) => { t.private = e.target.checked; } }), '🔒 Private');
-    const showName = npc && !namedHere(npc) ? el('label', { class: 'check small', title: 'Players see the name on this roll; the NPC’s card stays hidden' },
-      el('input', { type: 'checkbox', checked: t.showName, onchange: (e) => { t.showName = e.target.checked; } }), `Show the name “${npc.name}”`) : null;
-    const rouseFirst = t.rouseFirst && c ? el('label', { class: 'check small' },
-      el('input', { type: 'checkbox', checked: true, onchange: (e) => { t.rouseFirst = e.target.checked ? t.rouseFirst : 0; drawTray(); } }),
-      `🩸 ${t.rouseFirst} Rouse check${t.rouseFirst > 1 ? 's' : ''} first`) : null;
-
-    const rollBtn = el('button', { class: 'btn btn-primary btn-roll', onclick: () => rollNow() });
-    function drawRollButton() {
-      const p = usingTraits ? preview : { pool: Math.max(1, Math.min(30, Number(t.pool) + Number(t.modifier) + (t.specialty ? 1 : 0))), hunger: preview.hunger };
-      const h = Math.min(p.hunger, p.pool);
-      rollBtn.replaceChildren(el('span', {}, `Roll ${p.pool}`), h ? el('span', { class: 'roll-hunger' }, ` · ${h} Hunger`) : '');
-    }
-    drawRollButton();
+    surge.show(t.surge, `Blood Surge +${surgeN}`);
+    surge.node.hidden = !(usingTraits && surgeN > 0 && t.traits.some((k) => k.startsWith('attr:')));
+    fill(hungerDice, t.hunger);
+    hungerField.hidden = !!(c || npc);
+    fill(difficulty, t.difficulty);
+    priv.show(t.private, '🔒 Private');
+    showName.show(t.showName, npc ? `Show the name “${npc.name}”` : '');
+    showName.node.hidden = !npc || namedHere(npc);
+    rouseFirst.show(!!t.rouseFirst, `🩸 ${t.rouseFirst} Rouse check${t.rouseFirst > 1 ? 's' : ''} first`);
+    rouseFirst.node.hidden = !c || !t.rouseFirst;
+    if (rollLabel.value !== t.label) rollLabel.value = t.label;
+    rollBtn.replaceChildren(el('span', {}, `Roll ${preview.pool}`), hungry ? el('span', { class: 'roll-hunger' }, ` · ${hungry} Hunger`) : '');
+    quick.hidden = !c;
     floatRoll.toggleAttribute('data-ready', usingTraits);
     floatRoll.textContent = rollBtn.textContent;
-
-    const quick = c ? el('div', { class: 'row wrap quick' },
-      el('button', { class: 'btn btn-small', onclick: () => rouse(), title: 'One die: 6 or more and Hunger stays' }, '🩸 Rouse'),
-      el('button', { class: 'btn btn-small', onclick: () => tracker('willpower'), title: 'Your undamaged Willpower' }, 'Willpower'),
-      el('button', { class: 'btn btn-small', onclick: () => tracker('frenzy'), title: 'Willpower plus a third of Humanity' }, 'Resist frenzy'),
-      el('button', { class: 'btn btn-small', onclick: () => remorse(), title: 'At the end of a session with Stains' }, 'Remorse')) : null;
-
-    tray.replaceChildren(
-      el('div', { class: 'tray-pool' }, chips, usingTraits ? el('button', { class: 'link-btn small', onclick: () => { t.traits = []; t.specialty = ''; t.surge = false; sheet?.redraw(); drawTray(); } }, 'clear') : null),
-      el('div', { class: 'row wrap tray-options' }, modifier, specialty, surge, hungerInput, el('label', { class: 'small inline-field' }, 'Difficulty', difficulty), priv, showName, rouseFirst),
-      el('div', { class: 'row tray-go' }, label, rollBtn),
-      quick || '');
   }
 
-  async function busy(fn) {
+  // One roll at a time, and the database rolls from the sheet it has: what was just changed on
+  // this one goes first.
+  async function withDice(fn) {
+    if (tray.classList.contains('busy')) return;
     tray.classList.add('busy');
-    try { await fn(); } catch (err) { fail(err); } finally { tray.classList.remove('busy'); }
+    try { await sheet?.flush(); await fn(); } catch (err) { fail(err); } finally { tray.classList.remove('busy'); }
   }
 
   function addRoll(r, fresh = true) {
-    const known = s.rolls.has(r.id);
-    s.rolls.set(r.id, r);
-    if (!known && s.rolls.size > FEED_SIZE * 2) s.rolls.delete(s.rolls.keys().next().value);
-    drawFeed(fresh && !known ? r.id : null);
+    const isNew = s.rolls.set(r);
+    drawFeed(fresh && isNew ? r.id : null);
   }
 
   function rollNow() {
-    return busy(async () => {
+    return withDice(async () => {
       const c = activeCharacter();
       const npc = activeNpc();
       const t = s.tray;
+      const said = t.label;
       const common = { p_table: tableId, p_private: t.private, p_label: t.label.trim() || null, p_difficulty: t.difficulty ? Number(t.difficulty) : null };
       if (c && t.rouseFirst) {
         for (let i = 0; i < t.rouseFirst; i++) {
@@ -400,11 +459,11 @@ export async function render(root, tableId) {
       addRoll(r);
       t.rouseFirst = 0;
       t.surge = false;
-      t.label = '';
+      if (t.label === said) t.label = ''; // unless the next one is being typed already
       drawTray();
     });
   }
-  const rouse = () => busy(async () => {
+  const rouse = () => withDice(async () => {
     const c = activeCharacter();
     if (hungerOf(c.data) >= 5) {
       if (!await confirmDialog('At Hunger 5 the Blood can\'t be roused on purpose. Is something forcing this check?', { ok: 'Yes, roll it', title: 'Hunger 5' })) return;
@@ -413,11 +472,11 @@ export async function render(root, tableId) {
     }
     addRoll(await call('rouse_check', { p_table: tableId, p_character: c.id, p_label: s.tray.label.trim() || null, p_private: s.tray.private }));
   });
-  const tracker = (which) => busy(async () => {
+  const tracker = (which) => withDice(async () => {
     const c = activeCharacter();
     addRoll(await call('tracker_roll', { p_table: tableId, p_character: c.id, p_tracker: which, p_difficulty: s.tray.difficulty ? Number(s.tray.difficulty) : null, p_private: s.tray.private }));
   });
-  const remorse = () => busy(async () => {
+  const remorse = () => withDice(async () => {
     const c = activeCharacter();
     if (!await confirmDialog(`Make a Remorse check for ${c.name}? It clears every Stain, and on a failure costs a dot of Humanity.`, { ok: 'Roll Remorse' })) return;
     addRoll(await call('remorse_check', { p_table: tableId, p_character: c.id, p_private: s.tray.private }));
@@ -425,29 +484,50 @@ export async function render(root, tableId) {
 
   // ---------- feed ----------
 
+  // Each roll and message keeps its place in the page until something it shows has changed: a
+  // Difficulty half typed on one card survives the next roll, and a screen reader hears only news.
+  const cards = new Map(); // id -> { row, also, node }
+  const nothingYet = el('p', { class: 'muted center feed-empty' }, 'Nothing yet. The night is young.');
+  /** The card for `row`; `also` is whatever it shows besides the row. */
+  function card(row, also, build) {
+    const held = cards.get(row.id);
+    const key = JSON.stringify(also);
+    if (held?.row === row && held.also === key) return held.node;
+    const node = build();
+    if (held) swap(held.node, node);
+    cards.set(row.id, { row, also: key, node });
+    return node;
+  }
+  const npcNamed = (id) => s.npcs.find((n) => n.id === id)?.name;
+
   function drawFeed(freshId = null) {
     const nearBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 120;
-    const items = [...s.rolls.values(), ...s.messages.values()].sort((a, b) => a.created_at.localeCompare(b.created_at));
-    feed.replaceChildren(...(items.length ? items.map((r) => (s.messages.has(r.id) ? chatLine(r) : rollCard(r, {
-      me: me.id, isST, fresh: r.id === freshId,
-      npcName: isST ? (id) => s.npcs.find((n) => n.id === id)?.name : null,
-      rerollFor: s.reroll?.rollId, rerollSelection: s.reroll?.selected,
-      onStartReroll: (roll) => { s.reroll = { rollId: roll.id, selected: new Set() }; drawFeed(); },
-      onToggleDie: (roll, i) => {
-        const sel = s.reroll.selected;
-        if (sel.has(i)) sel.delete(i); else if (sel.size < 3) sel.add(i);
-        drawFeed();
-      },
-      onCancelReroll: () => { s.reroll = null; drawFeed(); },
-      onConfirmReroll: (roll) => busy(async () => {
-        const dice = [...s.reroll.selected];
-        s.reroll = null;
-        addRoll(await call('willpower_reroll', { p_roll: roll.id, p_dice: dice }));
-        s.rolls.set(roll.id, { ...roll, rerolled: true });
-        drawFeed();
-      }),
-      onDifficulty: (roll, d) => busy(async () => addRoll(await call('set_roll_difficulty', { p_roll: roll.id, p_difficulty: d }), false)),
-    }))) : [el('p', { class: 'muted center feed-empty' }, 'Nothing yet. The night is young.')]));
+    const items = [...s.rolls.all(), ...s.messages.all()].sort((a, b) => a.created_at.localeCompare(b.created_at));
+    const nodes = items.map((r) => (s.messages.has(r.id) ? card(r, [isStoryteller(r.user_id), r.to_user && personName(r.to_user)], () => chatLine(r))
+      : card(r, [isST && r.npc_id && npcNamed(r.npc_id), s.reroll?.rollId === r.id && [...s.reroll.selected]], () => rollCard(r, {
+        me: me.id, isST, fresh: r.id === freshId,
+        npcName: isST ? npcNamed : null,
+        rerollFor: s.reroll?.rollId, rerollSelection: s.reroll?.selected,
+        onStartReroll: (roll) => { s.reroll = { rollId: roll.id, selected: new Set() }; drawFeed(); },
+        onToggleDie: (roll, i) => {
+          const sel = s.reroll.selected;
+          if (sel.has(i)) sel.delete(i); else if (sel.size < 3) sel.add(i);
+          drawFeed();
+        },
+        onCancelReroll: () => { s.reroll = null; drawFeed(); },
+        onConfirmReroll: (roll) => {
+          const dice = [...s.reroll.selected];
+          withDice(async () => {
+            const r = await call('willpower_reroll', { p_roll: roll.id, p_dice: dice });
+            s.reroll = null;
+            s.rolls.set({ ...roll, rerolled: true });
+            addRoll(r);
+          });
+        },
+        onDifficulty: (roll, d) => call('set_roll_difficulty', { p_roll: roll.id, p_difficulty: d }).then((r) => addRoll(r, false)).catch(fail),
+      }))));
+    patchChildren(feed, items.length ? nodes : [nothingYet]);
+    for (const id of cards.keys()) if (!s.rolls.has(id) && !s.messages.has(id)) cards.delete(id);
     if (nearBottom || freshId) feed.scrollTop = feed.scrollHeight;
   }
 
@@ -484,18 +564,19 @@ export async function render(root, tableId) {
   }
 
   // "Everyone at the table", or a whisper to one person here
-  function drawChatTo() {
+  const whisperTo = () => [
+    ...s.storytellers.filter((p) => p.user_id !== me.id).map((p) => [p.user_id, `${p.display_name} (Storyteller)`]),
+    ...s.roster.filter((r) => r.user_id !== me.id && !isStoryteller(r.user_id))
+      .map((r) => [r.user_id, r.character_name ? `${r.character_name} (${r.display_name})` : r.display_name]),
+  ];
+  const drawChatTo = ifChanged(whisperTo, () => {
     const keep = chatTo.value;
-    const people = [
-      ...s.storytellers.filter((p) => p.user_id !== me.id).map((p) => [p.user_id, `${p.display_name} (Storyteller)`]),
-      ...s.roster.filter((r) => r.user_id !== me.id && !isStoryteller(r.user_id))
-        .map((r) => [r.user_id, r.character_name ? `${r.character_name} (${r.display_name})` : r.display_name]),
-    ];
+    const people = whisperTo();
     chatTo.replaceChildren(el('option', { value: '' }, 'Everyone'),
       people.length ? el('optgroup', { label: 'Whisper to' }, people.map(([id, label]) => el('option', { value: id }, `🔒 ${label}`))) : null);
     chatTo.value = people.some(([id]) => id === keep) ? keep : '';
     drawWhisper();
-  }
+  });
   // a whisper stays picked for the next message too, so the box says plainly who it goes to
   function drawWhisper() {
     chatInput.placeholder = chatTo.value ? `Whisper to ${personName(chatTo.value)}…` : 'Message the table…';
@@ -521,16 +602,18 @@ export async function render(root, tableId) {
   }
 
   function addMessage(m, live = false) {
-    const known = s.messages.has(m.id);
-    s.messages.set(m.id, m);
-    if (!known && s.messages.size > CHAT_SIZE * 2) s.messages.delete(s.messages.keys().next().value);
-    if (!known && live && m.user_id !== me.id && narrow.matches && s.mobileTab !== 'feed') {
-      s.unread = true;
-      drawMobileTabs();
+    const isNew = s.messages.set(m);
+    if (isNew && live && m.user_id !== me.id && feedHidden()) {
+      markUnread();
       if (m.to_user === me.id) toast(`🔒 ${m.character_name || m.who} whispered to you.`);
     }
     // your own message brings the feed to the bottom; someone else's only if you were there already
-    drawFeed(!known && m.user_id === me.id ? m.id : null);
+    drawFeed(isNew && m.user_id === me.id ? m.id : null);
+  }
+  const feedHidden = () => narrow.matches && s.mobileTab !== 'feed';
+  function markUnread() {
+    s.unread = true;
+    drawMobileTabs();
   }
 
   async function deleteMessage(m) {
@@ -549,7 +632,11 @@ export async function render(root, tableId) {
 
   // ---------- side panel ----------
 
-  function drawSide() {
+  const sideShows = {
+    coterie: () => [s.roster, s.presence], notes: () => null, music: () => [s.tableState?.music, s.tracks],
+    kindred: () => [s.npcs, s.reveals, s.tables, s.members], handouts: () => [s.handouts, s.reveals, s.tables, s.members],
+  };
+  const drawSide = ifChanged(() => [s.sideTab, visibleHandouts().length, sideShows[s.sideTab]?.()], () => {
     const tabs = [['coterie', 'Coterie'], ['kindred', 'Kindred'], ['handouts', 'Handouts'], ['notes', 'Notes'], ...(isST ? [['music', 'Music']] : [])];
     if (!tabs.some(([k]) => k === s.sideTab)) s.sideTab = 'coterie';
     const nav = el('nav', { class: 'tabs tabs-small', role: 'tablist' }, tabs.map(([k, label]) => el('button', {
@@ -569,7 +656,7 @@ export async function render(root, tableId) {
       return;
     }
     side.replaceChildren(nav, el('div', { class: 'side-body' }, ({ coterie, kindred, handouts: handoutsTab, music: musicTab })[s.sideTab]()));
-  }
+  });
 
   const online = (userId) => s.presence.some((p) => p.user_id === userId);
   function coterie() {
@@ -648,9 +735,12 @@ export async function render(root, tableId) {
   }
 
   async function refreshLibrary() {
-    await loadLibrary();
+    try { await loadLibrary(); } catch { return; } // offline: the next catch-up brings it
+    if (gone) return;
     drawSide();
-    if (activeNpc() || isST) drawSheetPane();
+    drawSheetPane();
+    drawTray();
+    drawFeed();
   }
 
   function drawPresence() {
@@ -658,8 +748,10 @@ export async function render(root, tableId) {
     presence.replaceChildren(...people.map((p) => el('span', { class: `avatar${p.role === 'storyteller' ? ' st' : ''}`, title: `${p.name}${p.role === 'storyteller' ? ' (Storyteller)' : ''}` }, initials(p.name))));
   }
 
+  let playing; // what the music dock was last told
   function applyState() {
-    music.apply(s.tableState?.music || null);
+    const now = s.tableState?.music || null;
+    if (!same(now, playing)) music.apply(playing = now);
     const spot = s.tableState?.spotlight;
     if (spot && spot.at > s.spotlightSeen) {
       const fresh = s.spotlightSeen > 0 || Date.now() - spot.at < 90 * 1000;
@@ -684,53 +776,69 @@ export async function render(root, tableId) {
 
   // ---------- realtime ----------
 
+  // The database answers only people who are at the table, so an unseated player's roster is empty.
+  function unseated() {
+    if (isST || mySeat()) return false;
+    toast('You are no longer seated at this table.');
+    go(`#/c/${chronicleId}`);
+    return true;
+  }
+
+  const on = (event, table, filter, hear) => channel.on('postgres_changes', { event, schema: 'public', table, ...(filter && { filter }) }, hear);
   const channel = sb.channel(`table:${tableId}`, { config: { presence: { key: me.id } } })
-    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'rolls', filter: `table_id=eq.${tableId}` }, ({ new: r }) => addRoll(r))
-    .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'rolls', filter: `table_id=eq.${tableId}` }, ({ new: r }) => addRoll(r, false))
-    .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'table_state', filter: `table_id=eq.${tableId}` }, async ({ new: st }) => {
-      s.tableState = st;
-      if (st.spotlight && !s.handouts.some((h) => h.id === st.spotlight.handoutId)) await loadLibrary().catch(() => {});
-      applyState();
-      if (isST) drawSide();
-    })
-    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages', filter: `table_id=eq.${tableId}` }, ({ new: m }) => addMessage(m, true))
-    // a deleted row carries only its id, so this hears every table's deletions and ignores the rest
-    .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'messages' }, ({ old }) => { if (old?.id && s.messages.delete(old.id)) drawFeed(); })
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'seats', filter: `table_id=eq.${tableId}` }, async () => {
-      await loadRoster().catch(() => {});
-      if (!isST && !mySeat()) { toast('You are no longer seated at this table.'); go(`#/c/${chronicleId}`); return; }
-      drawSheetPane(); drawTray(); drawSide(); drawChatTo();
-    })
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'reveals' }, () => refreshLibrary().catch(() => {}))
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'npcs', filter: `chronicle_id=eq.${chronicleId}` }, () => refreshLibrary().catch(() => {}))
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'handouts', filter: `chronicle_id=eq.${chronicleId}` }, () => refreshLibrary().catch(() => {}))
-    .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'characters', filter: `chronicle_id=eq.${chronicleId}` }, ({ new: c }) => {
-      const i = s.characters.findIndex((x) => x.id === c.id);
-      if (i < 0) return;
-      s.characters[i] = { ...s.characters[i], ...c };
-      if (activeCharacter()?.id === c.id && sheet && JSON.stringify(sheet.data) !== JSON.stringify(c.data)) sheet.update(c.data);
-      drawTray();
-    })
     .on('presence', { event: 'sync' }, () => {
       s.presence = Object.values(channel.presenceState()).flat();
       drawPresence();
-      if (s.sideTab === 'coterie') drawSide();
-    })
-    .subscribe(async (status) => {
-      if (status === 'SUBSCRIBED') await channel.track({ user_id: me.id, name: me.displayName, role: isST ? 'storyteller' : 'player' });
+      drawSide();
     });
+  const here = `table_id=eq.${tableId}`, inChronicle = `chronicle_id=eq.${chronicleId}`;
+  on('INSERT', 'rolls', here, ({ new: r }) => addRoll(r));
+  on('UPDATE', 'rolls', here, ({ new: r }) => addRoll(r, false));
+  on('UPDATE', 'table_state', here, async ({ new: st }) => {
+    heard.set(tableId, Date.now());
+    s.tableState = st;
+    if (st.spotlight && !s.handouts.some((h) => h.id === st.spotlight.handoutId)) await loadLibrary().catch(() => {});
+    if (gone) return;
+    applyState();
+    drawSide();
+  });
+  on('INSERT', 'messages', here, ({ new: m }) => addMessage(m, true));
+  on('*', 'seats', here, async () => {
+    await loadRoster().catch(() => {});
+    if (gone || unseated()) return;
+    // someone may have just made the character they sat down with
+    const unknown = (r) => r.character_id && (isST || r.user_id === me.id) && !s.characters.some((c) => c.id === r.character_id);
+    if (s.roster.some(unknown)) await loadCharacters().catch(() => {});
+    drawSheetPane(); drawTray(); drawSide(); drawChatTo();
+  });
+  on('UPDATE', 'characters', inChronicle, ({ new: c }) => {
+    const held = s.characters.find((x) => x.id === c.id);
+    if (!held) return;
+    heard.set(c.id, Date.now());
+    takeIn(held, c);
+    drawSheetPane();
+    drawTray();
+  });
+  // A deleted row carries only its id, and never passes a filter: these hear every table's
+  // deletions, and act only on what is held here.
+  on('DELETE', 'messages', null, ({ old }) => { if (s.messages.delete(old?.id)) drawFeed(); });
+  for (const kind of ['npcs', 'handouts', 'reveals']) {
+    on('*', kind, inChronicle, refreshLibrary);
+    on('DELETE', kind, null, ({ old }) => { if (loadLibrary.busy() || s[kind].some((x) => x.id === old?.id)) refreshLibrary(); });
+  }
 
-  // A sleeping laptop or a dropped connection can miss events: catch up when the tab comes back.
-  let lastSeen = Date.now();
-  const onVisible = async () => {
-    if (document.visibilityState !== 'visible') { lastSeen = Date.now(); return; }
-    if (Date.now() - lastSeen < 20000) return;
-    try { await loadAll(); drawAll(); applyState(); } catch { /* next time */ }
-  };
-  document.addEventListener('visibilitychange', onVisible);
+  const endLive = goLive(channel, async () => {
+    const seen = new Set(s.messages.all().map((m) => m.id));
+    await loadAll();
+    if (gone || unseated()) return;
+    drawAll();
+    applyState();
+    if (feedHidden() && s.messages.all().some((m) => !seen.has(m.id) && m.user_id !== me.id)) markUnread();
+  }, () => channel.track({ user_id: me.id, name: me.displayName, role: isST ? 'storyteller' : 'player' }));
 
   return () => {
-    document.removeEventListener('visibilitychange', onVisible);
+    gone = true;
+    endLive();
     fit.disconnect();
     sheet?.destroy();
     notes.destroy();

@@ -1,9 +1,28 @@
 // NPC and handout editors (storytellers) and the viewers players see once something is revealed.
 import { sb, q } from './supa.js';
 import { el, fail, toast, modal, confirmDialog, richText } from './util.js';
-import { mediaImg, mediaUrl, prepareImage, uploadMedia, removeMedia, dataUrlToFile, ACCEPT_IMAGES, ACCEPT_HANDOUTS } from './media.js';
-import { CLANS } from './v5.js';
+import { mediaImg, mediaUrl, prepareImage, preparePdf, uploadMedia, removeMedia, dataUrlToFile, ACCEPT_IMAGES, ACCEPT_HANDOUTS } from './media.js';
+import { CLANS, parsePools } from './v5.js';
 import { importCharacterFile, npcFromCharacter } from './importers.js';
+
+/**
+ * A new item is made first and gets its file after, so saving can fail halfway. undo() takes the
+ * half-made item back: straight away or, if the connection was down, before the next try.
+ */
+function newItem(table) {
+  let id = null;
+  return {
+    async make(values) {
+      const [row] = await q(sb.from(table).insert(values).select());
+      id = row.id;
+      return row;
+    },
+    async undo() {
+      if (id) await q(sb.from(table).delete().eq('id', id));
+      id = null;
+    },
+  };
+}
 
 // ---------- NPCs ----------
 
@@ -56,31 +75,44 @@ export async function editNpc(chronicle, npc = null, onSaved = null) {
           el('ul', {}, warnings.map((w) => el('li', { class: 'small' }, w)))) : '');
     } catch (err) { fail(err); }
   });
+  const poolNote = el('small', { class: 'form-note', role: 'alert', hidden: true });
+  const readPools = () => {
+    const { pools, unread } = parsePools(f.pools.value);
+    poolNote.textContent = unread.length ? `Not understood: ${unread.map((l) => `“${l}”`).join(', ')}. Each line needs a name and 1 to 30 dice, like “Physical: 8”.`
+      : pools.length > 30 ? `That makes ${pools.length} pools; 30 is the most an NPC can have.` : '';
+    poolNote.hidden = !poolNote.textContent;
+    return poolNote.hidden ? pools : null;
+  };
+  f.pools.addEventListener('input', () => { if (!poolNote.hidden) readPools(); });
   const save = el('button', { class: 'btn btn-primary', type: 'submit' }, npc ? 'Save' : 'Add NPC');
+  const fresh = newItem('npcs');
   const form = el('form', {
     class: 'stack',
     onsubmit: async (e) => {
       e.preventDefault();
+      const pools = readPools();
+      if (!pools) return f.pools.focus();
       save.disabled = true;
+      let path = null;
       try {
         const card = { name: f.name.value.trim(), title: f.title.value.trim(), clan: f.clan.value.trim(), description: f.description.value };
-        let row = npc;
-        if (npc) row = (await q(sb.from('npcs').update(card).eq('id', npc.id).select()))[0];
-        else row = (await q(sb.from('npcs').insert({ chronicle_id: chronicle, ...card }).select()))[0];
-        const pools = f.pools.value.split('\n').map((line) => line.match(/^\s*(.+?)\s*[:=]\s*(\d{1,2})\s*$/))
-          .filter(Boolean).map((m) => ({ label: m[1].slice(0, 60), dice: Math.min(30, Number(m[2])) })).slice(0, 30);
-        await q(sb.from('npc_secrets').update({ notes: f.notes.value, hunger: Math.max(0, Math.min(5, Number(f.hunger.value) || 0)), pools }).eq('npc_id', row.id));
         const file = f.portrait.files[0] || sheetPortrait;
-        if (file) {
-          const img = await prepareImage(file, 900);
-          const path = await uploadMedia({ chronicle, kind: 'npcs', id: row.id, ...img });
-          await q(sb.from('npcs').update({ portrait_path: path }).eq('id', row.id));
-          if (npc?.portrait_path) removeMedia(npc.portrait_path).catch(() => {});
-        }
+        const img = file ? await prepareImage(file, 900) : null;
+        await fresh.undo();
+        const { id } = npc || await fresh.make({ chronicle_id: chronicle, ...card });
+        if (img) path = await uploadMedia({ chronicle, kind: 'npcs', id, ...img });
+        await q(sb.from('npc_secrets').update({ notes: f.notes.value, hunger: Math.max(0, Math.min(5, Number(f.hunger.value) || 0)), pools }).eq('npc_id', id));
+        if (npc || path) await q(sb.from('npcs').update({ ...card, ...(path && { portrait_path: path }) }).eq('id', id));
+        if (path && npc?.portrait_path) removeMedia(npc.portrait_path).catch(() => {});
         toast(npc ? 'NPC saved.' : 'NPC added. Players can\'t see it until you reveal it.');
         close();
         onSaved?.();
-      } catch (err) { fail(err); save.disabled = false; }
+      } catch (err) {
+        fail(err);
+        await removeMedia(path).catch(() => {});
+        await fresh.undo().catch(() => {});
+        save.disabled = false;
+      }
     },
   },
   npc ? null : el('div', { class: 'stack-tight' },
@@ -99,10 +131,11 @@ export async function editNpc(chronicle, npc = null, onSaved = null) {
     el('label', { class: 'field' }, el('span', {}, 'Notes'), f.notes),
     el('div', { class: 'two-col' },
       el('label', { class: 'field' }, el('span', {}, 'Hunger'), f.hunger),
-      el('label', { class: 'field' }, el('span', {}, 'Quick dice pools'), f.pools))),
+      el('label', { class: 'field' }, el('span', {}, 'Quick dice pools'), f.pools, poolNote))),
   el('datalist', { id: 'clan-list' }, CLANS.map((c) => el('option', { value: c }))));
-  const { close } = modal(npc ? `Edit ${npc.name}` : 'New NPC', form, {
+  const { close, dismiss } = modal(npc ? `Edit ${npc.name}` : 'New NPC', form, {
     wide: true,
+    guard: true,
     actions: [
       npc ? el('button', {
         class: 'btn btn-danger', type: 'button', style: 'margin-right:auto',
@@ -116,7 +149,7 @@ export async function editNpc(chronicle, npc = null, onSaved = null) {
           } catch (err) { fail(err); }
         },
       }, 'Delete') : null,
-      el('button', { class: 'btn', type: 'button', onclick: () => close() }, 'Cancel'),
+      el('button', { class: 'btn', type: 'button', onclick: () => dismiss() }, 'Cancel'),
       save,
     ],
   });
@@ -147,36 +180,41 @@ export async function editHandout(chronicle, handout = null, onSaved = null) {
   kind.addEventListener('change', sync);
   sync();
   const save = el('button', { class: 'btn btn-primary', type: 'submit' }, handout ? 'Save' : 'Add handout');
+  const fresh = newItem('handouts');
   const form = el('form', {
     class: 'stack',
     onsubmit: async (e) => {
       e.preventDefault();
-      const chosen = file.files[0];
+      const chosen = kind.value === 'text' ? null : file.files[0]; // one picked before switching to a written note stays out
       if (!handout && kind.value !== 'text' && !chosen) return fail(new Error('Choose a file to upload.'));
-      if (chosen && kind.value === 'pdf' && chosen.type !== 'application/pdf') return fail(new Error('That is not a PDF.'));
       save.disabled = true;
+      let path = null;
       try {
-        let row = handout;
-        if (handout) row = (await q(sb.from('handouts').update({ title: title.value.trim(), body: body.value }).eq('id', handout.id).select()))[0];
-        else row = (await q(sb.from('handouts').insert({ chronicle_id: chronicle, title: title.value.trim(), kind: kind.value, body: body.value }).select()))[0];
-        if (chosen) {
-          const upload = kind.value === 'image' ? await prepareImage(chosen, 2000) : { blob: chosen, type: 'application/pdf', ext: 'pdf' };
-          const path = await uploadMedia({ chronicle, kind: 'handouts', id: row.id, ...upload });
-          await q(sb.from('handouts').update({ file_path: path }).eq('id', row.id));
-          if (handout?.file_path) removeMedia(handout.file_path).catch(() => {});
-        }
+        const upload = !chosen ? null : kind.value === 'pdf' ? preparePdf(chosen) : await prepareImage(chosen, 2000);
+        const words = { title: title.value.trim(), body: body.value };
+        await fresh.undo();
+        const { id } = handout || await fresh.make({ chronicle_id: chronicle, kind: kind.value, ...words });
+        if (upload) path = await uploadMedia({ chronicle, kind: 'handouts', id, ...upload });
+        if (handout || path) await q(sb.from('handouts').update({ ...words, ...(path && { file_path: path }) }).eq('id', id));
+        if (path && handout?.file_path) removeMedia(handout.file_path).catch(() => {});
         toast(handout ? 'Handout saved.' : 'Handout added. Players can\'t see it until you reveal it.');
         close();
         onSaved?.();
-      } catch (err) { fail(err); save.disabled = false; }
+      } catch (err) {
+        fail(err);
+        await removeMedia(path).catch(() => {});
+        await fresh.undo().catch(() => {});
+        save.disabled = false;
+      }
     },
   },
   el('div', { class: 'two-col' },
     el('label', { class: 'field' }, el('span', {}, 'Kind'), kind),
     el('label', { class: 'field' }, el('span', {}, 'Title'), title)),
   fileField, bodyField);
-  const { close } = modal(handout ? `Edit ${handout.title}` : 'New handout', form, {
+  const { close, dismiss } = modal(handout ? `Edit ${handout.title}` : 'New handout', form, {
     wide: true,
+    guard: true,
     actions: [
       handout ? el('button', {
         class: 'btn btn-danger', type: 'button', style: 'margin-right:auto',
@@ -190,7 +228,7 @@ export async function editHandout(chronicle, handout = null, onSaved = null) {
           } catch (err) { fail(err); }
         },
       }, 'Delete') : null,
-      el('button', { class: 'btn', type: 'button', onclick: () => close() }, 'Cancel'),
+      el('button', { class: 'btn', type: 'button', onclick: () => dismiss() }, 'Cancel'),
       save,
     ],
   });

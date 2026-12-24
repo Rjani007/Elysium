@@ -15,8 +15,8 @@ about fifteen minutes, once.
 
 ## 2. Build the database
 
-The whole database (tables, privacy rules, dice, file storage, live updates) is one
-file: `supabase/migrations/20261103000000_elysium.sql`. Apply it one of two ways.
+The whole database (tables, privacy rules, dice, file storage, live updates) is the
+files in `supabase/migrations/`. Apply them one of two ways.
 
 **With the Supabase CLI** (from this folder):
 
@@ -36,8 +36,13 @@ The project ref is the part of your project URL before `.supabase.co`. The CLI a
 no database password; `login` lets it in. Without `--remote`, `db push` updates the local
 test database instead.
 
-**Or by hand:** open **SQL Editor** in the Supabase dashboard, paste the whole migration
-file, and press **Run**. Run it once only; it will complain if the tables already exist.
+**Or by hand:** open **SQL Editor** in the Supabase dashboard. Paste the whole of each
+file and press **Run**, one after the other, in this order and once each:
+
+1. `20261103000000_elysium.sql`
+2. `20261103140000_pdf_source.sql`
+3. `20261111000000_notes_chat.sql`
+4. `20261111120000_storyteller_whispers.sql`
 
 ## 3. Point the website at your project
 

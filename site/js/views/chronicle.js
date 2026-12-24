@@ -1,7 +1,7 @@
 // A chronicle: its tables and invite links, characters, and for storytellers the NPCs,
 // handouts, music and members.
 import { sb, q, call, currentUser } from '../supa.js';
-import { el, fail, toast, copyText, promptDialog, confirmDialog, compareNames, modal, downloadJson, fmtDay } from '../util.js';
+import { el, fail, toast, copyText, promptDialog, confirmDialog, compareNames, modal, downloadJson, fmtDay, nth } from '../util.js';
 import { go, topbar } from '../main.js';
 import { importCharacterFile, exportCharacter, exportFileName, SOURCE_LABEL } from '../importers.js';
 import { blankSheet, youtubeId } from '../v5.js';
@@ -76,7 +76,7 @@ async function tables(ctx, redraw) {
     const invite = invites.find((i) => i.table_id === t.id);
     const unseated = ctx.members.filter((m) => m.role === 'player' && !seated.some((s) => s.user_id === m.user_id));
     return el('article', { class: 'card stack' },
-      el('div', { class: 'row spread' },
+      el('div', { class: 'row spread wrap' },
         el('div', { class: 'row' }, el('h2', {}, t.name), isST ? el('button', { class: 'link-btn', onclick: () => renameTable(t) }, 'Rename') : null),
         el('a', { class: 'btn btn-primary', href: `#/t/${t.id}` }, 'Open table →')),
       el('div', { class: 'row wrap' },
@@ -162,7 +162,7 @@ async function characters(ctx, redraw) {
       el('div', { class: 'portrait small' }, c.portrait_path ? mediaImg(c.portrait_path, { alt: '' }) : el('span', {}, '🩸')),
       el('div', {},
         el('h3', {}, c.name),
-        el('p', { class: 'muted small' }, [c.clan || 'Clan unknown', c.generation ? `${c.generation}th generation` : '', c.predatorType].filter(Boolean).join(' · ')),
+        el('p', { class: 'muted small' }, [c.clan || 'Clan unknown', c.generation ? `${nth(c.generation)} generation` : '', c.predatorType].filter(Boolean).join(' · ')),
         isST && c.owner_id !== me.id ? el('p', { class: 'small' }, `Played by ${owner(c.owner_id)}`) : null))))
       : el('p', { class: 'muted' }, 'No characters yet.'));
 }
@@ -313,16 +313,20 @@ async function membersTab(ctx, redraw) {
   const fresh = await q(sb.from('chronicle_members').select('user_id, role, joined_at, profile:profiles(display_name)').eq('chronicle_id', chronicle));
   for (const m of fresh) m.display_name = m.profile?.display_name || 'Player';
   ctx.members = fresh.sort((a, b) => (a.role === b.role ? compareNames(a.display_name, b.display_name) : a.role === 'storyteller' ? -1 : 1));
+  async function changeRole(m) {
+    const up = m.role !== 'storyteller';
+    const sure = await confirmDialog(up
+      ? `${m.display_name} will see every sheet, NPC notes, handouts you haven't revealed, private rolls and whispers, old ones included. They lose their seat at every table here, and can run the game as you do, even delete the chronicle.`
+      : `${m.display_name} will no longer see secrets or other players' sheets, or run the game. They need a seat before they can play at a table.`,
+    { title: `Make ${m.display_name} a ${up ? 'storyteller' : 'player'}?`, ok: up ? 'Make storyteller' : 'Make player', danger: up });
+    if (!sure) return;
+    try { await call('set_member_role', { p_chronicle: chronicle, p_user: m.user_id, p_role: up ? 'storyteller' : 'player' }); redraw(); } catch (err) { fail(err); }
+  }
   return el('div', { class: 'stack' },
     el('div', { class: 'list' }, ctx.members.map((m) => el('div', { class: 'list-row' },
       el('span', { class: 'list-main' }, el('strong', {}, m.display_name), m.user_id === me.id ? el('span', { class: 'muted' }, ' (you)') : null),
       el('span', { class: `badge badge-${m.role}` }, m.role === 'storyteller' ? 'Storyteller' : 'Player'),
-      isST && m.user_id !== me.id ? el('button', {
-        class: 'link-btn',
-        onclick: async () => {
-          try { await call('set_member_role', { p_chronicle: chronicle, p_user: m.user_id, p_role: m.role === 'storyteller' ? 'player' : 'storyteller' }); redraw(); } catch (err) { fail(err); }
-        },
-      }, m.role === 'storyteller' ? 'Make player' : 'Make storyteller') : null,
+      isST && m.user_id !== me.id ? el('button', { class: 'link-btn', onclick: () => changeRole(m) }, m.role === 'storyteller' ? 'Make player' : 'Make storyteller') : null,
       isST && m.user_id !== me.id ? el('button', {
         class: 'link-btn danger',
         onclick: async () => {

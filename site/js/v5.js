@@ -120,6 +120,21 @@ export function specialtiesFor(d, skillName) {
     .map((s) => String(s.name));
 }
 
+/**
+ * An NPC's quick pools, one to a line: "Physical: 8", "Stealth - 9", "Dominate 7 dice".
+ * `unread` lists the lines that are not a name and 1 to 30 dice, so none is dropped unseen.
+ */
+export function parsePools(text) {
+  const pools = [], unread = [];
+  for (const line of String(text ?? '').split('\n').map((l) => l.trim()).filter(Boolean)) {
+    const m = /^(.*[^\s:=–—-])(?:\s*[:=–—-]\s*|\s+)(\d{1,2})(?:\s*(?:d|die|dice))?$/i.exec(line);
+    const dice = Number(m?.[2]);
+    if (dice >= 1 && dice <= 30) pools.push({ label: m[1].slice(0, 60), dice });
+    else unread.push(line);
+  }
+  return { pools, unread };
+}
+
 export const OUTCOMES = {
   critical_win: { text: 'Critical win', tone: 'gold' },
   critical: { text: 'Critical', tone: 'gold' },

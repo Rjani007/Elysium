@@ -83,12 +83,13 @@ export function notesPanel(chronicleId) {
     return title;
   }
 
-  function save(n) {
+  /** Saves the note as it is now, once `turn` is over. */
+  function save(n, turn = chain) {
     clearTimeout(timer);
     timer = null;
     const want = { title: n.title, body: n.body };
     busy++;
-    chain = chain.then(async () => {
+    const send = async () => {
       try {
         const [row] = await q(sb.from('notes').update(want).eq('id', n.id).select('updated_at, preview'));
         if (!row) throw new Error('Couldn\'t save this note: it was deleted, or you are no longer in this chronicle.');
@@ -97,13 +98,25 @@ export function notesPanel(chronicleId) {
       } catch (err) { fail(err); }
       busy--;
       if (open === n && !timer && !busy) setStatus(isSaved(n) ? 'Saved' : 'Not saved');
-    });
+    };
+    const sent = turn ? turn.then(send) : send();
+    chain = Promise.all([chain, sent]);
     return chain;
   }
   /** Saves now what isn't saved yet: a change still waiting, or one whose save failed. */
   function flush() {
     const n = open;
     return n && (timer || (!busy && !isSaved(n))) ? save(n) : chain;
+  }
+
+  // The page is closing, or going to the background, which on a phone may be the same thing. A
+  // save still on its way would be cut off with the page, and one waiting its turn never sent.
+  let left = null;
+  function leave() {
+    const n = open;
+    if (!n || isSaved(n) || (left?.title === n.title && left.body === n.body)) return;
+    left = { title: n.title, body: n.body };
+    save(n, null).then(() => { left = null; });
   }
 
   /** The Save button and Ctrl+S: saves at once, and says so. */
@@ -158,16 +171,15 @@ export function notesPanel(chronicleId) {
   // once nothing is waiting (the chronicle page has no clean-up step of its own)
   const onHide = () => {
     if (!node.isConnected && !timer) { destroy(); return; }
-    if (document.visibilityState === 'hidden') flush();
+    if (document.visibilityState === 'hidden') leave();
   };
-  const onPageHide = () => { flush(); };
   function destroy() {
     flush();
     document.removeEventListener('visibilitychange', onHide);
-    window.removeEventListener('pagehide', onPageHide);
+    window.removeEventListener('pagehide', leave);
   }
   document.addEventListener('visibilitychange', onHide);
-  window.addEventListener('pagehide', onPageHide);
+  window.addEventListener('pagehide', leave);
 
   drawList();
   return { node, refresh, flush, destroy };

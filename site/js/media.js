@@ -5,7 +5,7 @@
 // for a day), and signed links are reused from localStorage until shortly before they
 // expire, which lets the browser's cache answer repeat views instead of the server.
 
-import { sb } from './supa.js';
+import { sb, problem } from './supa.js';
 import { stored } from './util.js';
 
 const LINK_SECONDS = 24 * 60 * 60;
@@ -36,13 +36,26 @@ const RASTER = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
 export const ACCEPT_IMAGES = RASTER.join(',');
 export const ACCEPT_HANDOUTS = [...RASTER, 'application/pdf'].join(',');
 
+const MAX_BYTES = 10 * 1024 * 1024; // the bucket's own limit (supabase/migrations)
+const TOO_LARGE = 'That file is too large (10 MB at most).';
+const ready = (blob, type, ext) => {
+  if (blob.size > MAX_BYTES) throw new Error(TOO_LARGE);
+  return { blob, type, ext };
+};
+
+export function preparePdf(file) {
+  if (file.type !== 'application/pdf') throw new Error('That is not a PDF.');
+  return ready(file, file.type, 'pdf');
+}
+
 /**
  * Shrinks a picture to at most maxSide pixels on its longer side, as WebP (or JPEG where
- * the browser can't write WebP). GIFs are kept as they are so animations survive.
+ * the browser can't write WebP). GIFs are kept as they are so animations survive. A photo is
+ * always redrawn, which leaves out what the camera wrote in it, such as where it was taken.
  */
 export async function prepareImage(file, maxSide = 1600) {
   if (!RASTER.includes(file.type)) throw new Error('Use a PNG, JPEG, WebP or GIF picture.');
-  if (file.type === 'image/gif') return { blob: file, type: 'image/gif', ext: 'gif' };
+  if (file.type === 'image/gif') return ready(file, 'image/gif', 'gif');
   const bitmap = await createImageBitmap(file);
   const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
   const canvas = document.createElement('canvas');
@@ -53,10 +66,10 @@ export async function prepareImage(file, maxSide = 1600) {
   for (const [type, ext] of [['image/webp', 'webp'], ['image/jpeg', 'jpg']]) {
     const blob = await new Promise((r) => canvas.toBlob(r, type, 0.85));
     if (blob && blob.type === type) {
-      return blob.size < file.size || scale < 1 ? { blob, type, ext } : { blob: file, type: file.type, ext: file.type.split('/')[1].replace('jpeg', 'jpg') };
+      return file.type === 'image/png' && scale === 1 && file.size <= blob.size ? ready(file, 'image/png', 'png') : ready(blob, type, ext);
     }
   }
-  return { blob: file, type: file.type, ext: file.type.split('/')[1] };
+  return ready(file, file.type, file.type.split('/')[1]);
 }
 
 // Decoded by hand: the page's content policy (index.html) doesn't let fetch() read data: URLs.
@@ -72,7 +85,7 @@ export async function uploadMedia({ chronicle, kind, id, blob, type, ext }) {
   const name = `${crypto.randomUUID().slice(0, 8)}.${ext}`;
   const path = `${chronicle}/${kind}/${id}/${name}`;
   const { error } = await sb.storage.from('media').upload(path, blob, { contentType: type, cacheControl: '86400', upsert: false });
-  if (error) throw new Error(/mime|type/i.test(error.message) ? 'That kind of file is not allowed.' : /size|large/i.test(error.message) ? 'That file is too large (10 MB at most).' : error.message);
+  if (error) throw /mime|type/i.test(error.message) ? new Error('That kind of file is not allowed.') : /size|large/i.test(error.message) ? new Error(TOO_LARGE) : problem(error, error.status);
   return path;
 }
 

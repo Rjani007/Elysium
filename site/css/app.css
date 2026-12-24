@@ -90,18 +90,20 @@ a:hover { color: #ffd7c9; }
 
 /* ---------- cards, tabs, lists ---------- */
 .card { background: linear-gradient(180deg, var(--panel-2), var(--panel)); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; }
+.card h2, .card h3 { overflow-wrap: anywhere; }
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; }
 .card-link { text-decoration: none; color: inherit; display: flex; flex-direction: column; gap: 8px; transition: border-color .15s, transform .15s; }
 .card-link:hover { border-color: var(--blood); transform: translateY(-1px); color: inherit; }
 .char-card { flex-direction: row; align-items: center; gap: 14px; }
 
-.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }
+.tabs { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid var(--line); }
 .tabs a, .tabs button {
   background: none; border: 0; border-bottom: 2px solid transparent; color: var(--muted); padding: 8px 12px;
   text-decoration: none; font: inherit; cursor: pointer; white-space: nowrap;
 }
 .tabs .active { color: var(--text); border-bottom-color: var(--blood-2); }
-.tabs-small a, .tabs-small button { padding: 6px 9px; font-size: .9rem; }
+.tabs-small { gap: 0; }
+.tabs-small a, .tabs-small button { padding: 6px 7px; font-size: .9rem; }
 
 .list { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
 .list-row { display: flex; align-items: center; gap: 12px; padding: 10px 12px; background: var(--panel); flex-wrap: wrap; }
@@ -232,7 +234,8 @@ button.trait-name.pick.zero { color: var(--muted); }
 .hunger .dot.on { background: var(--blood-2); border-color: var(--blood-2); box-shadow: 0 0 6px rgba(209, 37, 63, .6); }
 
 .trackers { display: flex; flex-direction: column; gap: 9px; }
-.tracker { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.tracker, .tracker .row.tight { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.tracker .row.tight { gap: 6px; }
 .tracker-label { width: 110px; flex: none; font-size: .86rem; color: var(--muted); text-transform: uppercase; letter-spacing: .08em; }
 .track { display: inline-flex; gap: 3px; flex-wrap: wrap; }
 .box {
@@ -254,7 +257,9 @@ button.box:hover { border-color: var(--gold); }
 .power-edit, .power-legend { display: grid; grid-template-columns: 1.3fr 3.4em 1.6fr 3.4em 2fr 26px; gap: 6px; align-items: start; }
 .power-legend { padding-left: 2px; font-size: .74rem; text-transform: uppercase; letter-spacing: .08em; }
 .power-edit textarea { min-height: 34px; }
-.adv-edit > input:first-child { flex: 1.2; }
+.adv-edit { flex-wrap: wrap; }
+.list-edit .adv-edit > input { flex: 1 1 120px; }
+.list-edit .adv-edit > input:first-child { flex: 1.2 1 150px; }
 .ledger { margin: 0; padding-left: 18px; }
 
 .sheet-compact { gap: 10px; }
@@ -262,7 +267,6 @@ button.box:hover { border-color: var(--gold); }
 .sheet-compact .trait-cols { grid-template-columns: 1fr; gap: 10px; }
 .sheet-compact .tracker { display: grid; grid-template-columns: 1fr; gap: 3px; }
 .sheet-compact .tracker-label { width: auto; font-size: .72rem; }
-.sheet-compact .tracker .row.tight { flex-wrap: wrap; }
 .sheet-who { display: flex; align-items: center; gap: 12px; }
 .disc-list { display: flex; flex-direction: column; gap: 10px; }
 .disc .power { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding-left: 10px; font-size: .9rem; }
@@ -426,11 +430,35 @@ dialog.modal::backdrop { background: rgba(5, 3, 4, .72); backdrop-filter: blur(2
 .modal-body { padding: 16px; display: flex; flex-direction: column; gap: 12px; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 10px; padding: 12px 16px; border-top: 1px solid var(--line); position: sticky; bottom: 0; background: var(--panel); flex-wrap: wrap; }
 
-.toasts { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); display: flex; flex-direction: column; gap: 8px; z-index: 100; width: min(460px, calc(100vw - 32px)); pointer-events: none; }
+/* both are popovers, so the browser's own popover look is undone first */
+.toasts, .notices {
+  position: fixed; left: 50%; right: auto; transform: translateX(-50%); display: flex; flex-direction: column; gap: 8px; z-index: 100;
+  width: min(460px, calc(100vw - 32px)); margin: 0; padding: 0; border: 0; background: none; color: inherit; overflow: visible; pointer-events: none;
+}
+.toasts { top: auto; bottom: 18px; }
+.notices { top: 56px; bottom: auto; }
+.notices p { background: #2c0e14; border: 1px solid var(--blood); border-radius: 10px; padding: 7px 14px; box-shadow: var(--shadow); font-size: .9rem; text-align: center; }
 .toast { background: #241b1f; border: 1px solid var(--line-2); border-radius: 10px; padding: 10px 14px; box-shadow: var(--shadow); animation: rise .2s both; }
 .toast-error { border-color: var(--blood); background: #2c0e14; }
 .toast-warn { border-color: #7a5520; }
 .toast-out { opacity: 0; transition: opacity .3s; }
+
+/* ---------- fingers ---------- */
+/* every dot and box also answers to its share of the gaps around it: at least 24px each way */
+@media (pointer: coarse) {
+  .dots, .track, .stepper { touch-action: manipulation; }
+  .dots { gap: 6px; }
+  .track { gap: 4px; }
+  .dot { width: 18px; height: 18px; }
+  .box { width: 26px; height: 26px; font-size: .95rem; }
+  .track.humanity { display: inline-grid; grid-template-columns: repeat(10, minmax(0, 26px)); } /* ten in a row, whatever the width */
+  .humanity .box { width: 100%; height: auto; aspect-ratio: 1; }
+  .dot, button.box { position: relative; }
+  .dot::before, button.box::before { content: ""; position: absolute; inset: -8px -4.5px; }
+  button.box::before { inset: -3.5px; }
+  .trait-row { min-height: 32px; }
+  .stepper .icon-btn { min-width: 34px; min-height: 30px; font-size: 1rem; }
+}
 
 /* ---------- narrow screens ---------- */
 @media (max-width: 1100px) {

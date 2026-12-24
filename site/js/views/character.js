@@ -1,8 +1,9 @@
 // One character's full sheet: portrait, name, export and replace, every field editable.
 import { sb, q, call, currentUser } from '../supa.js';
-import { el, fail, toast, confirmDialog, promptDialog } from '../util.js';
+import { el, fail, toast, confirmDialog, promptDialog, ifChanged } from '../util.js';
 import { go, topbar } from '../main.js';
-import { sheetView } from '../sheet.js';
+import { sheetView, sheetArrived } from '../sheet.js';
+import { goLive } from '../live.js';
 import { importCharacterFile, SOURCE_LABEL } from '../importers.js';
 import { mediaImg, prepareImage, uploadMedia, removeMedia, removeMediaFolder, ACCEPT_IMAGES } from '../media.js';
 import { exportCharacterFile } from './chronicle.js';
@@ -15,18 +16,18 @@ export async function render(root, id) {
   const sheet = sheetView(c, { editable: true });
 
   const portrait = el('div', { class: 'portrait large' });
-  const drawPortrait = () => portrait.replaceChildren(c.portrait_path ? mediaImg(c.portrait_path, { alt: c.name }) : el('span', {}, '🩸'));
+  const drawPortrait = ifChanged(() => c.portrait_path, () => portrait.replaceChildren(c.portrait_path ? mediaImg(c.portrait_path, { alt: c.name }) : el('span', {}, '🩸')));
   drawPortrait();
   const portraitInput = el('input', { type: 'file', accept: ACCEPT_IMAGES, hidden: true });
   portraitInput.addEventListener('change', async () => {
     const file = portraitInput.files[0];
+    const old = c.portrait_path; // the live feed may bring the new one before the save returns
     portraitInput.value = '';
     if (!file) return;
     try {
       const img = await prepareImage(file, 900);
       const path = await uploadMedia({ chronicle: c.chronicle_id, kind: 'characters', id: c.id, ...img });
       await q(sb.from('characters').update({ portrait_path: path }).eq('id', c.id));
-      const old = c.portrait_path;
       c.portrait_path = path;
       drawPortrait();
       if (old) removeMedia(old).catch(() => {});
@@ -45,16 +46,28 @@ export async function render(root, id) {
         parsed.warnings.length ? el('ul', { class: 'small' }, parsed.warnings.map((w) => el('li', {}, w))) : null];
       if (!await confirmDialog(question, { ok: 'Replace sheet' })) return;
       const data = await call('replace_character_data', { p_id: c.id, p_data: parsed.data, p_source: parsed.source });
-      sheet.update(data);
+      sheet.replaced(data);
       toast('Sheet replaced.');
     } catch (err) { fail(err); }
   });
 
+  function takeIn({ data, ...rest }, since = null) {
+    Object.assign(c, rest);
+    title.textContent = c.name;
+    drawPortrait();
+    if (data) sheetArrived(c, data, since); // the live feed leaves out a long sheet that didn't change
+  }
+  let heard = 0;
   const channel = sb.channel(`character:${c.id}`)
-    .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'characters', filter: `id=eq.${c.id}` }, (msg) => {
-      if (JSON.stringify(msg.new.data) !== JSON.stringify(sheet.data)) sheet.update(msg.new.data);
-    })
-    .subscribe();
+    .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'characters', filter: `id=eq.${c.id}` }, ({ new: row }) => {
+      heard = Date.now();
+      takeIn(row);
+    });
+  const endLive = goLive(channel, async () => {
+    const asked = Date.now();
+    const [row] = await q(sb.from('characters').select('*').eq('id', c.id));
+    if (row && heard < asked) takeIn(row, asked); // otherwise the feed has brought a newer one
+  });
 
   root.append(topbar({ href: '#/', label: 'Chronicles' }, { href: `#/c/${c.chronicle_id}/characters`, label: chronicle?.name || 'Chronicle' }, c.name),
     el('main', { class: 'page' },
@@ -90,5 +103,5 @@ export async function render(root, id) {
             portraitInput, replaceInput))),
       sheet.node));
 
-  return () => { sheet.destroy(); sb.removeChannel(channel); };
+  return () => { sheet.destroy(); endLive(); sb.removeChannel(channel); };
 }

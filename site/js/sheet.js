@@ -1,51 +1,106 @@
 // The V5 sheet, editable in place. Every change is one small patch_character call
 // (a single field, merged by the database), so two people editing at once, or a rouse
-// check landing while someone clicks a dot, never overwrite each other's work.
+// check landing while someone clicks a dot, never overwrite each other's work. savequeue.js
+// keeps what is typed here until the database has it, whatever arrives meanwhile.
 //
-// sheetView(character, opts) returns { node, update(data), destroy() }.
+// sheetView(character, opts) returns { node, data, replaced(data), redraw(), flush(), destroy() }
+// and keeps character.data up to date. A sheet that comes from elsewhere goes to sheetArrived().
 //   opts.editable  allow changes (owner or storyteller)
 //   opts.compact   the table's rolling sheet: no identity form, trait names pick dice
 //   opts.isPicked(key) / opts.onPick(key)   dice-tray selection (compact)
 //   opts.onRollPower(power, disc)           a power's dice pool or rouse checks (compact)
-//   opts.onChange(data)                     after any successful patch
+//   opts.onChange(data)                     after any change, made here or elsewhere
 
-import { call } from './supa.js';
-import { el, fail, debounce } from './util.js';
+import { call, currentUser } from './supa.js';
+import { el, fail, notice, swap } from './util.js';
+import { saveQueue } from './savequeue.js';
 import {
   ATTR_GROUPS, SKILL_GROUPS, SKILLS, DISCIPLINES, CLANS, cap, int, healthMax, willpowerMax, track,
   hunger, humanity, stains, bloodPotency, surgeDice, traitKey,
 } from './v5.js';
 
+// ---------- unsaved edits ----------
+
+// One queue per character, kept while anything in it is still unsaved: a sheet left while the
+// connection is down goes on trying, and shows what is waiting when it is opened again.
+const queues = new Map();
+const queueId = (character) => `${currentUser()?.id}:${character.id}`;
+
+function queueFor(character) {
+  const user = currentUser()?.id, id = queueId(character);
+  let q = queues.get(id);
+  if (!q) {
+    q = saveQueue(character.data, {
+      send: async (path, value) => {
+        if (currentUser()?.id !== user) throw Object.assign(new Error('You are signed out.'), { temporary: true });
+        return call('patch_character', { p_id: character.id, p_path: path, p_value: value }, { timeout: 15000 });
+      },
+      onRefused: fail,
+      onState: () => { letGo(id); tellUnsaved(); },
+    });
+    q.onData = (data, keys) => { q.character.data = data; q.show?.(data, keys); };
+  } else if (q.character !== character) q.arrived(character.data); // this one was loaded since
+  queues.set(id, q);
+  q.character = character;
+  character.data = q.data;
+  return q;
+}
+/** Forgets a queue once its sheet is closed and everything in it is safe. */
+function letGo(id) {
+  const q = queues.get(id);
+  if (q?.idle && !q.show) queues.delete(id);
+}
+const inTrouble = () => [...queues.values()].find((q) => q.trouble);
+function tellUnsaved() {
+  const q = inTrouble();
+  notice('unsaved', !q ? null
+    : q.trouble.offline ? `Can't reach the server. Your changes to ${q.character.name} are kept here and saved when it answers.`
+    : `${q.trouble.temporary ? 'Not saved yet' : 'Not saved'}: your changes to ${q.character.name}. ${q.trouble.message}`);
+}
+
+/** Takes in a sheet from the live feed, or (with `since`, a time) one loaded afresh that was asked for then. Edits still waiting here stay on top. */
+export function sheetArrived(character, data, since = null) {
+  const q = queues.get(queueId(character));
+  if (q) q.arrived(data, since);
+  else character.data = data;
+}
+
+// Leaving, reloading or switching away on a phone may be the last thing this page does.
+const handOver = () => { for (const q of queues.values()) q.leave(); };
+window.addEventListener('pagehide', handOver);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') handOver(); });
+window.addEventListener('online', () => { for (const q of queues.values()) q.retry(); });
+window.addEventListener('beforeunload', (e) => {
+  if (!inTrouble()) return;
+  e.preventDefault();
+  e.returnValue = true; // browsers before 2024 ask only when this is set
+});
+
+// ---------- the sheet ----------
+
 export function sheetView(character, opts = {}) {
   const editable = !!opts.editable;
-  let data = character.data;
+  const saves = queueFor(character);
+  let data = saves.data;
   const node = el('div', { class: `sheet${opts.compact ? ' sheet-compact' : ''}` });
-  const pending = new Map(); // debounced text/list patches by path
 
-  async function patch(path, value) {
-    try {
-      data = await call('patch_character', { p_id: character.id, p_path: path, p_value: value });
-      character.data = data;
-      opts.onChange?.(data);
-    } catch (err) {
-      fail(err);
-      draw();
-    }
-  }
-  function patchLater(path, value, ms = 700) {
-    const key = path.join('.');
-    if (!pending.has(key)) pending.set(key, debounce((v) => patch(path, v), ms));
-    pending.get(key)(value);
-  }
-  function flushAll() { for (const fn of pending.values()) fn.flush(); }
+  // Something changed that wasn't done on this sheet: someone else's edit, a Rouse check, a
+  // value the database put right or refused.
+  const show = (next, keys) => {
+    data = next;
+    repaint(keys);
+    opts.onChange?.(data);
+  };
+  saves.show = show;
 
-  // Set a number locally right away, then save it.
-  function setNum(path, value) {
-    if (path.length === 1) data[path[0]] = value;
-    else (data[path[0]] ??= {})[path[1]] = value;
-    draw();
-    patch(path, value);
+  // An edit made here shows at once and is saved `wait` ms after the last keystroke. `shown` is
+  // the part it was typed in, which shows it already.
+  function write(path, value, wait = 0, shown = null) {
+    data = character.data = saves.edit(path, value, wait);
+    repaint(new Set([path[0]]), shown);
+    opts.onChange?.(data);
   }
+  const setNum = (path, value) => write(path, value);
 
   // ---------- widgets ----------
 
@@ -69,7 +124,7 @@ export function sheetView(character, opts = {}) {
         if (!step) return;
         e.preventDefault();
         const next = Math.max(min, Math.min(max, value + step));
-        if (next !== value) { setNum(path, next); requestAnimationFrame(() => node.querySelector(`[aria-label="${CSS.escape(label)}"]`)?.focus()); }
+        if (next !== value) setNum(path, next);
       });
     }
     return wrap;
@@ -92,9 +147,7 @@ export function sheetView(character, opts = {}) {
         box.addEventListener('click', () => {
           let { superficial: s, aggravated: a } = t;
           if (state === 'ok') { if (s + a < max) s++; } else if (state === 'sup') { s--; a++; } else a--;
-          data[which] = { superficial: s, aggravated: a };
-          draw();
-          patch([which], data[which]);
+          write([which], { superficial: s, aggravated: a });
         });
       }
       boxes.append(box);
@@ -122,18 +175,28 @@ export function sheetView(character, opts = {}) {
   }
 
   function textField(key, label, { multiline = false, placeholder = '', list = null, wide = false } = {}) {
+    const part = drawing;
     const value = data[key] ?? '';
     const input = multiline
       ? el('textarea', { rows: 3, placeholder, disabled: !editable }, String(value))
       : el('input', { value: String(value), placeholder, disabled: !editable, list });
-    input.addEventListener('input', () => { data[key] = input.value; patchLater([key], input.value); });
-    input.addEventListener('blur', () => pending.get(key)?.flush());
-    return el('label', { class: `field${wide ? ' wide' : ''}` }, el('span', {}, label), input);
+    input.addEventListener('input', () => write([key], input.value, 700, part));
+    return el('label', { class: `field${wide ? ' wide' : ''}`, dataset: { keys: key } }, el('span', {}, label), input);
   }
 
-  function numField(key, label, lo, hi, dflt) {
-    const input = el('input', { type: 'number', min: lo, max: hi, value: int(data[key], lo, hi, dflt), disabled: !editable });
-    input.addEventListener('change', () => setNum([key], int(input.value, lo, hi, dflt)));
+  // A number is saved as it is typed, like text, and put within its limits on leaving the field.
+  function numField(path, label, lo, hi, dflt, onWrite = () => {}) {
+    const part = drawing;
+    const held = () => path.reduce((d, k) => d?.[k], data);
+    const input = el('input', { type: 'number', min: lo, max: hi, value: int(held(), lo, hi, dflt), disabled: !editable });
+    const save = () => {
+      const n = int(input.value, lo, hi, dflt);
+      if (n !== held()) write(path, n, 700, part);
+      onWrite();
+      return n;
+    };
+    input.addEventListener('input', () => { if (input.value !== '') save(); }); // emptied, to type another
+    input.addEventListener('change', () => { input.value = save(); });
     return el('label', { class: 'field narrow' }, el('span', {}, label), input);
   }
 
@@ -150,16 +213,18 @@ export function sheetView(character, opts = {}) {
 
   // A list edited as a whole: rows render with renderRow(item, i, changed, remove).
   function listEditor(key, { title, empty, renderRow, blank, addLabel }) {
-    const items = Array.isArray(data[key]) ? data[key] : (data[key] = []);
-    const save = () => patchLater([key], items, 900);
+    const part = drawing;
+    const items = copyList(data[key]); // the rows below write into these; the sheet gets copies
+    const save = () => write([key], items, 900, part);
     const body = el('div', { class: 'list-edit' });
     const redrawList = () => {
       body.replaceChildren(...(items.length ? items.map((item, i) => renderRow(item, i, save, () => { items.splice(i, 1); save(); redrawList(); }))
         : [el('p', { class: 'muted small' }, empty)]));
     };
     redrawList();
-    return section(title, body, editable ? el('button', { class: 'link-btn', type: 'button', onclick: () => { items.push(blank()); save(); redrawList(); } }, addLabel) : null);
+    return section(title, body, editable ? el('button', { class: 'link-btn', type: 'button', onclick: () => { items.push(blank()); save(); redrawList(); } }, addLabel) : null, key);
   }
+  const copyList = (list) => (Array.isArray(list) ? JSON.parse(JSON.stringify(list)) : []);
 
   const removeBtn = (remove, label) => (editable ? el('button', { class: 'icon-btn small', type: 'button', 'aria-label': `Remove ${label}`, onclick: remove }, '✕') : null);
   const bind = (input, obj, prop, save, { number = false } = {}) => {
@@ -171,8 +236,9 @@ export function sheetView(character, opts = {}) {
     return input;
   };
 
-  function section(title, body, extra = null) {
-    return el('section', { class: 'sheet-section' }, el('div', { class: 'sheet-section-head' }, el('h3', {}, title), extra), body);
+  // `keys`: the fields a list edited as a whole is kept in, for repaint()
+  function section(title, body, extra = null, keys = null) {
+    return el('section', { class: 'sheet-section', dataset: keys ? { keys } : {} }, el('div', { class: 'sheet-section-head' }, el('h3', {}, title), extra), body);
   }
 
   // ---------- sections ----------
@@ -180,7 +246,7 @@ export function sheetView(character, opts = {}) {
   function identity() {
     return section('Identity', el('div', { class: 'id-grid' },
       textField('concept', 'Concept'), textField('predatorType', 'Predator type'), textField('chronicle', 'Chronicle'),
-      textField('clan', 'Clan', { list: 'sheet-clans' }), textField('sire', 'Sire'), numField('generation', 'Generation', 1, 16, 13),
+      textField('clan', 'Clan', { list: 'sheet-clans' }), textField('sire', 'Sire'), numField(['generation'], 'Generation', 1, 16, 13),
       textField('ambition', 'Ambition'), textField('desire', 'Desire'), textField('sect', 'Sect'),
       el('datalist', { id: 'sheet-clans' }, CLANS.map((c) => el('option', { value: c })))));
   }
@@ -308,14 +374,14 @@ export function sheetView(character, opts = {}) {
 
   function convictions() {
     // MundusMaker pairs convictions[i] with touchstones[i]; edit them side by side.
-    const conv = Array.isArray(data.convictions) ? [...data.convictions] : [];
-    const touch = Array.isArray(data.touchstones) ? data.touchstones.map((t) => ({ ...t })) : [];
+    const part = drawing;
+    const conv = copyList(data.convictions), touch = copyList(data.touchstones);
     const rowsCount = Math.max(conv.length, touch.length);
     const pairs = Array.from({ length: rowsCount }, (_, i) => ({ conviction: conv[i] || '', name: touch[i]?.name || '', desc: touch[i]?.desc || '' }));
     const save = () => {
-      const kept = pairs.filter((p) => p.conviction || p.name);
-      patchLater(['convictions'], kept.map((p) => p.conviction), 900);
-      patchLater(['touchstones'], kept.map((p) => ({ name: p.name, conviction: p.conviction, desc: p.desc })), 900);
+      const kept = pairs.filter((p) => p.conviction || p.name || p.desc);
+      write(['convictions'], kept.map((p) => p.conviction), 900, part);
+      write(['touchstones'], kept.map((p) => ({ name: p.name, conviction: p.conviction, desc: p.desc })), 900, part);
     };
     const body = el('div', { class: 'list-edit' });
     const drawPairs = () => body.replaceChildren(...(pairs.length ? pairs.map((p, i) => el('div', { class: 'row pair-edit' },
@@ -326,26 +392,25 @@ export function sheetView(character, opts = {}) {
       : [el('p', { class: 'muted small' }, 'No convictions or touchstones yet.')]));
     drawPairs();
     return section('Convictions and touchstones', body,
-      editable ? el('button', { class: 'link-btn', type: 'button', onclick: () => { pairs.push({ conviction: '', name: '', desc: '' }); drawPairs(); } }, '+ Conviction') : null);
+      editable ? el('button', { class: 'link-btn', type: 'button', onclick: () => { pairs.push({ conviction: '', name: '', desc: '' }); drawPairs(); } }, '+ Conviction') : null, 'convictions touchstones');
   }
 
   function experience() {
-    const xp = data.xp || {};
-    const total = el('input', { type: 'number', min: 0, value: int(xp.total, 0, 100000, 0), disabled: !editable });
-    const spent = el('input', { type: 'number', min: 0, value: int(xp.spent, 0, 100000, 0), disabled: !editable });
-    total.addEventListener('change', () => setNum(['xp', 'total'], int(total.value, 0, 100000, 0)));
-    spent.addEventListener('change', () => setNum(['xp', 'spent'], int(spent.value, 0, 100000, 0)));
-    const ledger = Array.isArray(xp.ledger) ? xp.ledger.slice(-5).reverse() : [];
+    const left = el('strong');
+    const count = () => { left.textContent = `${Math.max(0, int(data.xp?.total, 0, 100000, 0) - int(data.xp?.spent, 0, 100000, 0))} XP to spend`; };
+    count();
+    const ledger = Array.isArray(data.xp?.ledger) ? data.xp.ledger.slice(-5).reverse() : [];
     return section('Experience', el('div', { class: 'stack-tight' },
       el('div', { class: 'row' },
-        el('label', { class: 'field narrow' }, el('span', {}, 'Total'), total),
-        el('label', { class: 'field narrow' }, el('span', {}, 'Spent'), spent),
-        el('strong', {}, `${Math.max(0, int(xp.total, 0, 100000, 0) - int(xp.spent, 0, 100000, 0))} XP to spend`)),
+        numField(['xp', 'total'], 'Total', 0, 100000, 0, count),
+        numField(['xp', 'spent'], 'Spent', 0, 100000, 0, count),
+        left),
       ledger.length ? el('ul', { class: 'ledger' }, ledger.map((e) => el('li', { class: 'small muted' }, `${e.label || ''}${e.cost ? ` · ${e.cost} XP` : ''}`))) : null));
   }
 
+  let moreOpen = false;
   function more() {
-    return el('details', { class: 'sheet-section' }, el('summary', {}, 'Blood, bane and history'),
+    return el('details', { class: 'sheet-section', open: moreOpen, ontoggle: (e) => { moreOpen = e.target.open; } }, el('summary', {}, 'Blood, bane and history'),
       el('div', { class: 'id-grid' },
         textField('bloodSurge', 'Blood Surge', { placeholder: `Add ${Math.ceil(bloodPotency(data) / 2)} dice (from Blood Potency)` }),
         textField('mendAmount', 'Mend amount'), textField('powerBonus', 'Power bonus'),
@@ -372,24 +437,67 @@ export function sheetView(character, opts = {}) {
     });
   }
 
-  function draw() {
-    const focused = node.contains(document.activeElement) && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
-    if (focused) { deferred = true; return; }
-    deferred = false;
-    node.replaceChildren(...(opts.compact
-      ? [trackers(), attributes(), skills(), disciplines()]
-      : [identity(), attributes(), skills(), specialties(), trackers(), disciplines(), rituals(), advantages(), convictions(), experience(),
-        section('Notes', textField('notes', 'Anything else worth remembering', { multiline: true, wide: true })), more()]).filter(Boolean));
-  }
-  let deferred = false;
-  node.addEventListener('focusout', () => { if (deferred) setTimeout(() => { if (!node.contains(document.activeElement)) draw(); }, 0); });
+  const notes = () => section('Notes', textField('notes', 'Anything else worth remembering', { multiline: true, wide: true }));
 
-  draw();
+  // ---------- drawing ----------
+
+  // Each part redraws on its own, and only when a field it shows has changed. Nobody has to list
+  // those fields: a part draws from a stand-in for the sheet that notes what was looked at.
+  let drawing = null;
+  const parts = (opts.compact ? [trackers, attributes, skills, disciplines]
+    : [identity, attributes, skills, specialties, trackers, disciplines, rituals, advantages, convictions, experience, notes, more])
+    .map((render) => ({ render, node: null, reads: null, stale: false }));
+
+  function build(part) {
+    const sheet = data;
+    part.reads = new Set();
+    part.stale = false;
+    data = new Proxy(sheet, { get: (d, key) => { part.reads.add(key); return d[key]; } });
+    drawing = part;
+    try { return part.render() || el('span', { hidden: true }); } finally { drawing = null; data = sheet; }
+  }
+  function redraw(part) {
+    const fresh = build(part);
+    swap(part.node, fresh);
+    part.node = fresh;
+  }
+
+  // Redraws what shows any of `keys` (everything without them), except `shown`. A part being
+  // typed in waits until the typing moves elsewhere, unless the very field or list being typed
+  // in has changed: then it has to show the change, or the next keystroke would undo it.
+  function repaint(keys = null, shown = null) {
+    const at = document.activeElement;
+    for (const part of parts) {
+      if (part === shown || (keys && ![...part.reads].some((k) => keys.has(k)))) continue;
+      const typing = part.node.contains(at) && /^(INPUT|TEXTAREA|SELECT)$/.test(at.tagName);
+      const own = typing && keys && (at.closest('[data-keys]')?.dataset.keys.split(' ') ?? []).some((k) => keys.has(k));
+      if (typing && (composing || !own)) part.stale = true;
+      else redraw(part);
+    }
+  }
+  let composing = false; // a Japanese or Chinese word half-written in the keyboard's own box
+  node.addEventListener('compositionstart', () => { composing = true; });
+  node.addEventListener('compositionend', () => { composing = false; });
+  node.addEventListener('focusout', () => {
+    saves.flush();
+    setTimeout(() => { for (const part of parts) if (part.stale && !part.node.contains(document.activeElement)) redraw(part); }, 0);
+  });
+
+  for (const part of parts) part.node = build(part);
+  node.append(...parts.map((part) => part.node));
+
   return {
     node,
     get data() { return data; },
-    update(next) { data = next; character.data = next; draw(); },
-    redraw: draw,
-    destroy() { flushAll(); },
+    /** The whole sheet was replaced, from a file: edits still waiting were to the old one. */
+    replaced: (next) => saves.replaced(next),
+    redraw: () => repaint(),
+    /** Saves what is waiting now; resolves when that is done or has failed. */
+    flush: () => saves.flush(),
+    destroy() {
+      if (saves.show === show) saves.show = null;
+      saves.flush();
+      letGo(queueId(character));
+    },
   };
 }

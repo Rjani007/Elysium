@@ -69,8 +69,15 @@ npm test
 npm run test:db
 ```
 
-`npm test` checks the importers (official sheet PDFs included) and text handling. `npm run test:db` runs against the
-local database and checks the privacy rules, the dice and live updates.
+```bash
+npm run test:browser
+```
+
+`npm test` checks the importers (official sheet PDFs included), text handling, and how edits
+are saved and combined. The other two need the local database: `npm run test:db` checks the
+privacy rules, the dice and live updates, and `npm run test:browser` uses the site itself in
+headless Edge or Chrome: what is typed is kept, a lost connection catches up, forms ask
+before they close, and everything can be pressed on a phone.
 
 ## License
 
