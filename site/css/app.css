@@ -138,7 +138,8 @@ input.num { width: 4.2em; text-align: center; padding-inline: 4px; }
 .field > span { font-size: .78rem; text-transform: uppercase; letter-spacing: .1em; color: var(--muted); }
 .field.narrow { max-width: 110px; }
 .field.wide { grid-column: 1 / -1; }
-.inline-field { display: inline-flex; align-items: center; gap: 6px; }
+.inline-field { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; max-width: 100%; }
+.inline-field select { max-width: 100%; }
 fieldset { border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px 14px; display: flex; flex-direction: column; gap: 12px; margin: 0; }
 fieldset.secret { border-color: var(--blood-dim); background: rgba(74, 13, 23, .15); }
 legend { padding: 0 6px; color: var(--muted); font-size: .85rem; }
@@ -167,6 +168,14 @@ legend { padding: 0 6px; color: var(--muted); font-size: .85rem; }
 .icon-btn.small { font-size: .85rem; padding: 0 6px; }
 .stepper { display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--line); border-radius: 8px; padding: 2px 4px; white-space: nowrap; }
 .danger-zone { border-color: #4f1520; }
+
+/* the game a new chronicle plays */
+.game-choice { flex-direction: row; flex-wrap: wrap; gap: 10px; padding: 8px 12px 12px; }
+.game-option { flex: 1 1 190px; display: flex; align-items: center; gap: 10px; border: 1px solid var(--line-2); border-radius: 8px; padding: 9px 12px; cursor: pointer; }
+.game-option:hover { border-color: var(--muted); }
+.game-option:has(:checked) { border-color: var(--blood-2); background: var(--blood-dim); }
+.game-option strong, .game-option .small { display: block; }
+.game-icon { font-size: 1.3rem; }
 
 /* ---------- auth ---------- */
 .auth-page { min-height: 100vh; display: grid; place-items: center; padding: 24px 16px; }
@@ -268,6 +277,40 @@ button.box:hover { border-color: var(--gold); }
 .sheet-compact .tracker { display: grid; grid-template-columns: 1fr; gap: 3px; }
 .sheet-compact .tracker-label { width: auto; font-size: .72rem; }
 .sheet-who { display: flex; align-items: center; gap: 12px; }
+
+/* an investigator's */
+.counters { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; align-items: end; }
+.sheet-compact .counters { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.counters .tracker { display: grid; grid-template-columns: 1fr; gap: 3px; justify-items: start; }
+.counters .tracker-label { width: auto; font-size: .72rem; }
+.counters > .conditions, .counters > p { grid-column: 1 / -1; }
+.stepper input.num { width: 3.4em; padding: 3px 2px; border-color: transparent; background: none; }
+.char-grid { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 10px; }
+.sheet-compact .char-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px 4px; }
+.char { display: flex; flex-direction: column; align-items: center; gap: 2px; text-align: center; }
+.char > span:first-child { font-size: .86rem; letter-spacing: .08em; }
+.char button.trait-name.pick { margin-left: 0; font-weight: 600; }
+.conditions { display: flex; flex-wrap: wrap; gap: 6px 16px; }
+.conditions .on { color: #ff9aa9; }
+.skill-grid { columns: 3 250px; column-gap: 26px; }
+.skill-grid .trait-row { break-inside: avoid; }
+.skill-group { display: flex; flex-direction: column; gap: 3px; }
+.skill-group + .skill-group { margin-top: 8px; }
+.skill-value { display: inline-flex; align-items: center; gap: 8px; flex: none; }
+.skill-value .small { min-width: 3em; text-align: right; }
+.skill-find { width: 11em; padding: 4px 10px; font-size: .88rem; }
+.untrained .trait-name { color: var(--muted); }
+.occ { color: var(--gold); font-size: .7rem; vertical-align: middle; }
+.box-tick { color: var(--gold); border-color: var(--gold); font-weight: 700; }
+.box-none { width: 20px; flex: none; }
+.skill-grid .box, .skill-group .box { flex: none; }
+.skill-grid input.num { width: 3.6em; padding-block: 2px; }
+.weapon-edit { display: grid; grid-template-columns: 1.5fr 1.5fr 5em 1fr 1fr .7fr .7fr .7fr 26px; gap: 6px; align-items: center; }
+.weapon-legend { font-size: .74rem; text-transform: uppercase; letter-spacing: .08em; }
+.weapon-edit .cell { display: grid; min-width: 0; }
+.weapon-edit .cell > input, .weapon-edit .cell > select { width: 100%; }
+.weapon-edit .cell > span:first-child { display: none; }
+.sheet-section-head select { max-width: 200px; }
 .disc-list { display: flex; flex-direction: column; gap: 10px; }
 .disc .power { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding-left: 10px; font-size: .9rem; }
 
@@ -346,9 +389,22 @@ button.box:hover { border-color: var(--gold); }
 .tone-ok strong { color: var(--ok); }
 .tone-dim strong { color: var(--muted); }
 
+/* percentile dice: the tens die that counts is highlighted, unused ones are dimmed */
+.die-tens, .die-units { background: #e9e0d4; color: #1b1517; border-color: #fff; }
+.die-tens.die-unused { background: #2a2226; color: #8d7f79; border-color: #3a3034; text-decoration: line-through; }
+.d100 { font-family: var(--serif); font-size: 1.6rem; font-weight: 600; margin-left: 6px; line-height: 1; }
+.dice-op { color: var(--muted); font-weight: 600; }
+.shaken { color: #f0b9a7; }
+.improved { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; }
+.improved .gained strong { color: var(--ok); }
+
 .tray { border-top: 1px solid var(--line); background: rgba(23, 18, 20, .96); padding: 10px 14px 12px; display: flex; flex-direction: column; gap: 8px; }
 .tray.busy { opacity: .65; pointer-events: none; }
 .tray-pool { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-height: 32px; }
+.tray-modes { display: flex; flex-wrap: wrap; gap: 6px; }
+.tray-modes .on { border-color: var(--blood-2); background: var(--blood-dim); }
+.chip-more { color: var(--muted); font-size: .82rem; }
+.dice-text { width: 8.5em; }
 .free-pool { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); }
 .tray-options { gap: 12px; }
 .tray-go { gap: 10px; }
@@ -451,6 +507,7 @@ dialog.modal::backdrop { background: rgba(5, 3, 4, .72); backdrop-filter: blur(2
   .track { gap: 4px; }
   .dot { width: 18px; height: 18px; }
   .box { width: 26px; height: 26px; font-size: .95rem; }
+  .box-none { width: 26px; }
   .track.humanity { display: inline-grid; grid-template-columns: repeat(10, minmax(0, 26px)); } /* ten in a row, whatever the width */
   .humanity .box { width: 100%; height: auto; aspect-ratio: 1; }
   .dot, button.box { position: relative; }
@@ -484,7 +541,13 @@ dialog.modal::backdrop { background: rgba(5, 3, 4, .72); backdrop-filter: blur(2
   body { font-size: 15px; }
   h1 { font-size: 1.5rem; }
   .two-col, .id-grid, .trait-cols { grid-template-columns: 1fr; }
-  .table-grid { grid-template-columns: 1fr; }
+  .char-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .counters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .weapon-edit { grid-template-columns: repeat(3, minmax(0, 1fr)); border-left: 2px solid var(--line-2); padding-left: 10px; align-items: end; }
+  .weapon-edit .cell:nth-child(-n + 2) { grid-column: span 3; }
+  .weapon-edit .cell > span:first-child { display: block; font-size: .74rem; color: var(--muted); }
+  .weapon-legend { display: none; }
+  .table-grid { grid-template-columns: minmax(0, 1fr); }
   .pane-sheet { display: none; border: 0; }
   .table-app.mobile-sheet .pane-sheet { display: flex; }
   .table-app.mobile-sheet .pane-feed { display: none; }
@@ -504,5 +567,8 @@ dialog.modal::backdrop { background: rgba(5, 3, 4, .72); backdrop-filter: blur(2
   .power-legend { display: none; }
   .npc-grid { grid-template-columns: 1fr; }
   .npc-card { flex-direction: column; }
-  .btn-roll { min-width: 0; flex: none; }
+  /* side by side while there is room; a long name gets the button a line of its own */
+  .tray-go { flex-wrap: wrap; }
+  .tray-go .grow { flex: 1000 1 8em; min-width: 8em; }
+  .btn-roll { min-width: 0; max-width: 100%; flex: 1 0 auto; }
 }

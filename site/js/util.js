@@ -27,6 +27,12 @@ export function esc(s) {
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 export const compareNames = (a, b) => collator.compare(String(a ?? ''), String(b ?? ''));
 
+/** An integer from anything a sheet might hold ("3", 3, "3.0"), clamped; dflt otherwise. */
+export function int(v, lo, hi, dflt) {
+  const n = typeof v === 'number' ? v : typeof v === 'string' && /^\s*-?\d{1,6}(\.\d+)?\s*$/.test(v) ? Number(v) : NaN;
+  return Number.isFinite(n) ? Math.max(lo, Math.min(hi, Math.floor(n))) : dflt;
+}
+
 /** Equal as JSON, whatever the key order: the live feed and the API order the same row differently. */
 export function same(a, b) {
   if (a === b) return true;
@@ -98,6 +104,13 @@ export function stored(key, value) {
     else localStorage.setItem(k, JSON.stringify(value));
   } catch { /* private mode: forget it */ }
   return value ?? null;
+}
+
+/** One of the games' lists in site/data/. */
+export async function gameLists(file) {
+  const answer = await fetch(new URL(`../data/${file}`, import.meta.url)).catch(() => null);
+  if (!answer?.ok) throw new Error("Couldn't load the game's lists. Check your connection and try again.");
+  return answer.json();
 }
 
 // Toasts and notices belong above everything, an open dialog included. A dialog sits in the
@@ -200,12 +213,14 @@ export function confirmDialog(message, { ok = 'OK', cancel = 'Cancel', danger = 
   });
 }
 
-export function promptDialog(title, { label = '', value = '', placeholder = '', ok = 'OK', maxlength = 80 } = {}) {
+/** `options`: what the box suggests; anything else can be typed too */
+export function promptDialog(title, { label = '', value = '', placeholder = '', ok = 'OK', maxlength = 80, options = [] } = {}) {
   return new Promise((resolve) => {
     let answer = null;
-    const input = el('input', { type: 'text', value, placeholder, maxlength, 'aria-label': label || title });
+    const input = el('input', { type: 'text', value, placeholder, maxlength, 'aria-label': label || title, list: options.length ? 'prompt-options' : null });
     const form = el('form', { class: 'stack', onsubmit: (e) => { e.preventDefault(); answer = input.value.trim() || null; close(); } },
-      label ? el('label', { class: 'field' }, el('span', {}, label), input) : input);
+      label ? el('label', { class: 'field' }, el('span', {}, label), input) : input,
+      options.length ? el('datalist', { id: 'prompt-options' }, options.map((o) => el('option', { value: o }))) : null);
     const { close } = modal(title, form, {
       onClose: () => resolve(answer),
       actions: [

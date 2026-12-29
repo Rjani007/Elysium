@@ -74,7 +74,7 @@ export async function render(root, mode = 'signin') {
   root.append(el('div', { class: 'auth-page' },
     el('div', { class: 'auth-card' },
       el('div', { class: 'auth-brand' }, el('img', { src: 'icon.svg', alt: '' }), el('h1', {}, 'Elysium')),
-      el('p', { class: 'muted center' }, joining ? 'Sign in or create an account to take your seat.' : 'An online table for Vampire: The Masquerade chronicles.'),
+      el('p', { class: 'muted center' }, joining ? 'Sign in or create an account to take your seat.' : 'An online table for Vampire: The Masquerade and Call of Cthulhu.'),
       form),
     footer()));
   if (joining) setMode(true);

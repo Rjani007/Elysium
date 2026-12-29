@@ -2,6 +2,10 @@
 // Names and numbers only: no rules text lives in this app. The database
 // (supabase/migrations) is the authority on rolls; the helpers here only preview them.
 
+import { int, nth } from './util.js';
+
+export { int };
+
 export const ATTR_GROUPS = {
   Physical: ['strength', 'dexterity', 'stamina'],
   Social: ['charisma', 'manipulation', 'composure'],
@@ -43,12 +47,6 @@ export function blankSheet() {
     xp: { total: 0, spent: 0, ledger: [] },
     notes: '',
   };
-}
-
-/** An integer from anything a sheet might hold ("3", 3, "3.0"), clamped; dflt otherwise. */
-export function int(v, lo, hi, dflt) {
-  const n = typeof v === 'number' ? v : typeof v === 'string' && /^\s*-?\d{1,6}(\.\d+)?\s*$/.test(v) ? Number(v) : NaN;
-  return Number.isFinite(n) ? Math.max(lo, Math.min(hi, Math.floor(n))) : dflt;
 }
 
 export const attr = (d, key) => int(d?.attributes?.[key], 0, 5, 1);
@@ -135,6 +133,14 @@ export function parsePools(text) {
   return { pools, unread };
 }
 
+/** What an NPC has besides its card (library.js): Hunger, and quick pools. */
+export const npcs = {
+  kinds: () => CLANS, hunger: true, titles: 'Prince of the city, the bartender at Lucky\'s…', known: 'What the coterie knows',
+  rolls: 'Quick dice pools', several: 'dice pools', placeholder: 'One per line: Label: dice\nPhysical: 6\nDominate: 7',
+  line: (p) => `${p.label}: ${p.dice}`, read: parsePools, shape: 'Each line needs a name and 1 to 30 dice, like "Physical: 8".',
+  filled: 'Each quick pool pairs a Skill with a usual Attribute. You can change them before saving.',
+};
+
 export const OUTCOMES = {
   critical_win: { text: 'Critical win', tone: 'gold' },
   critical: { text: 'Critical', tone: 'gold' },
@@ -166,3 +172,9 @@ export function youtubeId(input) {
   }
   return id && /^[A-Za-z0-9_-]{11}$/.test(id) ? id : null;
 }
+
+/** A line about a character, for lists. */
+export const facts = (d) => [d?.clan, d?.generation && `${nth(d.generation)} generation`, d?.predatorType].filter(Boolean).join(', ');
+/** What the import dialog says of one: [label, text] pairs. */
+export const summary = (d) => [['Clan', d.clan || 'none'], ['Generation', String(d.generation)],
+  ['Disciplines', d.disciplines.map((x) => `${x.name} ${x.rating}`).join(', ') || 'none'], ['Hunger / Humanity', `${d.hunger} / ${d.humanity}`]];

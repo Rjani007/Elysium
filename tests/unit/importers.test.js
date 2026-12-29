@@ -5,7 +5,7 @@ import { poolPreview, surgeDice, youtubeId, healthMax, willpowerMax, willpowerLe
 
 // A sheet as MundusMaker's V5 wizard writes it (public/js/sheets/vtm5.js defaults + picks)
 const mundusSheet = {
-  clan: 'Toreador', generation: 12, bloodPotency: 1, predatorType: 'Siren', sire: 'Isolde', ambition: 'Be adored', desire: 'One more encore',
+  clan: 'Toreador', generation: 12, bloodPotency: 1, predatorType: 'Siren', sire: 'Donna', ambition: 'Be adored', desire: 'One more encore',
   attributes: { strength: 1, dexterity: 3, stamina: 2, charisma: 4, manipulation: 3, composure: 3, intelligence: 2, wits: 2, resolve: 2 },
   skills: { Athletics: 1, Brawl: 0, Craft: 0, Drive: 0, Firearms: 0, Larceny: 0, Melee: 1, Stealth: 1, Survival: 0, 'Animal Ken': 0, Etiquette: 2, Insight: 2, Intimidation: 0, Leadership: 0, Performance: 3, Persuasion: 3, Streetwise: 1, Subterfuge: 2, Academics: 1, Awareness: 2, Finance: 0, Investigation: 0, Medicine: 0, Occult: 0, Politics: 1, Science: 0, Technology: 1 },
   specialties: [{ skill: 'Performance', name: 'Singing' }, { skill: 'Persuasion', name: 'Seduction' }],
@@ -29,7 +29,7 @@ test('a character sheet becomes an NPC: card, Hunger, quick pools and a summary 
   assert.deepEqual(n.pools.slice(0, 3), [{ label: 'Charisma + Performance', dice: 7 }, { label: 'Charisma + Persuasion', dice: 7 }, { label: 'Charisma + Etiquette', dice: 6 }]);
   assert.equal(n.pools.length, 13, 'the twelve biggest skill pools, then Willpower');
   assert.deepEqual(n.pools.at(-1), { label: 'Willpower', dice: 5 });
-  assert.match(n.notes, /^Generation 12 · Blood Potency 1 · Humanity 7 · Predator type: Siren$/m);
+  assert.match(n.notes, /^Generation 12, Blood Potency 1, Humanity 7, Predator type: Siren$/m);
   assert.match(n.notes, /Performance 3 \(Singing\)/);
   assert.match(n.notes, /^Disciplines: Presence 2 \(Awe, Lingering Kiss\); Auspex 1 \(Heightened Senses\)$/m);
   assert.match(n.notes, /^Advantages: Beautiful 2$/m);
@@ -98,7 +98,7 @@ test('normalizing fixes casing, clamps numbers and drops junk', () => {
 
 // Shaped like Progeny's save file, its "Save File" button (schema 11 field names; values invented for the test)
 const progeny = {
-  id: '', name: 'Viktor Hale', description: 'Ex-cop turned enforcer', sire: 'Unknown', player: 'Sam', chronicle: 'Chicago Nights', sect: 'Anarch',
+  id: '', name: 'Frank Dolan', description: 'Ex-cop turned enforcer', sire: 'Unknown', player: 'Sam', chronicle: 'Chicago Nights', sect: 'Anarch',
   clan: 'Ministry', clanBane: 'default',
   predatorType: { name: 'Alleycat', pickedDiscipline: 'potence', pickedSpecialties: [{ skill: 'brawl', name: 'Grappling' }],
     pickedMeritsAndFlaws: [{ name: 'Contacts', level: 3, summary: 'criminal contacts', excludes: [], type: 'merit' }] },
@@ -128,7 +128,7 @@ test('a Progeny save imports with its sheet, damage and powers', () => {
   assert.equal(detectFormat(progeny), 'progeny');
   const c = importCharacter(progeny);
   assert.equal(c.source, 'progeny');
-  assert.equal(c.name, 'Viktor Hale');
+  assert.equal(c.name, 'Frank Dolan');
   const d = c.data;
   assert.equal(d.clan, 'The Ministry');
   assert.equal(d.predatorType, 'Alleycat');

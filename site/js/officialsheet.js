@@ -205,7 +205,7 @@ function readOfficial({ byName, text, ticked, dots }) {
     else if (CROSS.test(mark)) stains++;
     else if (!mark && DRAWN_BOX.test(w?.drawn || '')) humanity++;
   }
-  if (!humanity) { humanity = 7; warnings.push('No Humanity boxes were marked ✔ (some PDF viewers can’t mark them), so Humanity starts at 7.'); }
+  if (!humanity) { humanity = 7; warnings.push("No Humanity boxes were marked ✔ (some PDF viewers can't mark them), so Humanity starts at 7."); }
 
   const damage = (prefix, label) => {
     let superficial = 0, aggravated = 0;
@@ -217,7 +217,7 @@ function readOfficial({ byName, text, ticked, dots }) {
       else if (AGGRAVATED.test(mark)) aggravated++;
       else odd.push(`${i} ("${mark.slice(0, 10)}")`);
     }
-    if (odd.length) warnings.push(`${label} box${odd.length > 1 ? 'es' : ''} ${joinList(odd)} ${odd.length > 1 ? 'hold marks' : 'holds a mark'} that isn’t damage (/ for Superficial, X for Aggravated), so ${odd.length > 1 ? 'they were' : 'it was'} ignored.`);
+    if (odd.length) warnings.push(`${label} box${odd.length > 1 ? 'es' : ''} ${joinList(odd)} ${odd.length > 1 ? 'hold marks' : 'holds a mark'} that isn't damage (/ for Superficial, X for Aggravated), so ${odd.length > 1 ? 'they were' : 'it was'} ignored.`);
     return { superficial, aggravated };
   };
 
@@ -231,11 +231,11 @@ function readOfficial({ byName, text, ticked, dots }) {
   const notes = [text('Notes')];
   if (loose.length) {
     notes.push(`Touchstones & Convictions, from the sheet:\n${loose.join('\n')}`);
-    warnings.push('Touchstones and Convictions not written as “conviction — touchstone” went into the notes. Move them to their place on the sheet.');
+    warnings.push('Some lines under Touchstones and Convictions named no touchstone, so they went into the notes. Move them to their place on the sheet.');
   }
 
   const generationText = text('Generation'), generation = firstNumber(generationText);
-  if (generationText && generation == null) warnings.push(`Generation “${generationText.slice(0, 20)}” isn’t a number, so it was set to 13.`);
+  if (generationText && generation == null) warnings.push(`Generation "${generationText.slice(0, 20)}" isn't a number, so it was set to 13.`);
 
   const sheet = {
     generation: generation ?? undefined, bloodPotency: bloodPotencyFrom(dots('potency', 10), text('Clan'), warnings), hunger, humanity, stains,
@@ -285,7 +285,7 @@ function readProgeny({ byName, text, ticked, dots }, images) {
     const at = t.indexOf(': ');
     advantages.push({ name: (at > 0 ? t.slice(0, at) : t).trim(), dots: count, flaw: false, desc: at > 0 ? t.slice(at + 2).trim() : '' });
   }
-  if (advantages.length) warnings.push('Progeny’s PDF lists Merits and Flaws together without saying which is which, so all of them came in as Advantages. Mark the Flaws on the sheet.');
+  if (advantages.length) warnings.push("Progeny's PDF lists Merits and Flaws together without saying which is which, so all of them came in as Advantages. Mark the Flaws on the sheet.");
 
   // "Never harm a performer (Mara)" per touchstone, a blank line between; the notes hold "Mara\nher accompanist"
   const descs = new Map();
@@ -308,12 +308,12 @@ function readProgeny({ byName, text, ticked, dots }, images) {
     if (w && (images.some((im) => (w.page < 0 || im.page === w.page) && centreIn(im.rect, w.rect)) || CHECK.test((w.caption || '').trim()))) humanity++;
   }
   if (!humanity) { humanity = 7; warnings.push('No Humanity boxes were ticked on this sheet, so Humanity starts at 7.'); }
-  warnings.push('Progeny’s PDF doesn’t carry Hunger or damage, so Hunger starts at 1 and Health and Willpower are undamaged.');
+  warnings.push("Progeny's PDF doesn't carry Hunger or damage, so Hunger starts at 1 and Health and Willpower are undamaged.");
 
   const boxes = (prefix) => { let n = 0; for (let i = 1; i <= 20; i++) if (ticked(`${prefix}${i}`)) n = i; return n; };
   const compulsion = text('ClanCompulsion');
   const generationText = text('Title'), generation = firstNumber(generationText);
-  if (generationText && generation == null) warnings.push(`Generation “${generationText.slice(0, 20)}” isn’t a number, so it was set to 13.`);
+  if (generationText && generation == null) warnings.push(`Generation "${generationText.slice(0, 20)}" isn't a number, so it was set to 13.`);
   const sheet = {
     generation: generation ?? undefined, bloodPotency: bloodPotencyFrom(dots('BloodPotency-', 10), text('Clan'), warnings), hunger: 1, humanity, stains: 0,
     attributes, skills, specialties, disciplines: [...discs.values()], rituals, advantages, convictions, touchstones,
@@ -351,11 +351,11 @@ export async function characterFromPdf(bytes) {
 export function characterFromForm(form) {
   const byName = new Map(form.fields.map((f) => [f.name, f]));
   if (!form.fields.length) {
-    throw new Error('This PDF has no fillable fields and isn’t a sheet MundusMaker made, so there is nothing to read: it may have been printed, scanned or flattened. Import the copy you typed into, or fill in a blank sheet here.');
+    throw new Error("This PDF has no fillable fields and isn't a sheet MundusMaker made, so there is nothing to read: it may have been printed, scanned or flattened. Import the copy you typed into, or fill in a blank sheet here.");
   }
   const layout = layoutOf(byName);
   if (!layout) {
-    throw new Error('This PDF isn’t a sheet Elysium knows: the official fillable V5 character sheet from Renegade Game Studios, a PDF from Progeny, or a V5 sheet PDF from MundusMaker. Import one of those, a MundusMaker character file or a Progeny save file, or fill in a blank sheet here.');
+    throw new Error("This PDF isn't a sheet Elysium knows: the official fillable V5 character sheet from Renegade Game Studios, a PDF from Progeny, or a V5 sheet PDF from MundusMaker. Import one of those, a MundusMaker character file or a Progeny save file, or fill in a blank sheet here.");
   }
   const read = reader(byName);
   const marked = (f) => f.widgets.some((w) => (w.caption || '').trim() || DRAWN_BOX.test(w.drawn || ''));
@@ -372,7 +372,7 @@ export function characterFromForm(form) {
   }
   for (const [which, label, max] of [['health', 'Health', healthMax(data)], ['willpower', 'Willpower', willpowerMax(data)]]) {
     const total = data[which].superficial + data[which].aggravated;
-    if (total > max) warnings.push(`${label} shows ${total} damage, but this character’s track has only ${max} boxes. If a Discipline or Merit adds boxes, add them on the sheet.`);
+    if (total > max) warnings.push(`${label} shows ${total} damage, but this character's track has only ${max} boxes. If a Discipline or Merit adds boxes, add them on the sheet.`);
   }
   return { name: name.slice(0, 80) || 'Unnamed', data, warnings: [...warnings, ...more] };
 }

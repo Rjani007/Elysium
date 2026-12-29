@@ -13,7 +13,7 @@ after(() => b?.close());
 async function ana(data) {
   const world = await chronicleWith(['Ana']);
   const me = world.players[0];
-  const id = await play(me, world, 'Isolde', data);
+  const id = await play(me, world, 'Donna', data);
   return { ...world, me, id, sheet: `#/ch/${id}`, now: () => saved(me, id) };
 }
 const disciplines = `all('.disc-edit input[aria-label="Discipline name"]')`;
@@ -134,7 +134,7 @@ test('with the connection down, an edit is kept, says so, and is saved once it i
     await p.click(`field('Concept')`);
     await p.type('Torch singer');
     await p.key('Tab');
-    await p.sees(`document.querySelector('.notices')?.innerText.includes('Your changes to Isolde are kept here')`);
+    await p.sees(`document.querySelector('.notices')?.innerText.includes('Your changes to Donna are kept here')`);
     await p.cdp('Page.reload');
     await until(() => p.asked.includes('beforeunload'), 'the page to ask before it closes');
   } finally { await b.mend(); }
@@ -148,9 +148,9 @@ test('renaming a character with a long sheet leaves the sheet on the screen', as
   const history = Array.from({ length: 1500 }, () => Math.random().toString(36).slice(2)).join(' ');
   const { me, st, id, sheet } = await ana({ concept: 'Archivist', history });
   const p = await b.open(t, me, sheet);
-  const { error } = await st.client.from('characters').update({ name: 'Isolde the Elder' }).eq('id', id);
+  const { error } = await st.client.from('characters').update({ name: 'Donna Kowalski' }).eq('id', id);
   assert.equal(error, null);
-  await p.sees(`document.querySelector('h1').textContent === 'Isolde the Elder'`);
+  await p.sees(`document.querySelector('h1').textContent === 'Donna Kowalski'`);
   assert.equal(await p.ev(`field('Concept').value`), 'Archivist');
   await p.click(`field('Desire')`);
   await p.type('Silence');

@@ -1,8 +1,9 @@
 // Character files in and out. Pure functions (no DOM, no network), so tests run them in Node.
 //
 // Accepted:
-//   * MundusMaker's character file: { format: 'mundusmaker.character', version: 1, system: 'vtm5', name, data, portrait? }
-//   * a MundusMaker entry file (data/worlds/<world>/entities/<id>.json) holding a V5 sheet block
+//   * MundusMaker's character file: { format: 'mundusmaker.character', version: 1, system, name, data, portrait? }
+//     with a 'vtm5' or 'coc7' sheet (the second is read by cocimport.js)
+//   * a MundusMaker entry file (data/worlds/<world>/entities/<id>.json) holding such a sheet block
 //   * Progeny's save file, its "Save File" button (https://progeny.odin-matthias.com), schema versions 1-11
 //   * a filled-in official V5 character sheet or Progeny's "Download PDF", read by officialsheet.js,
 //     and MundusMaker's own V5 sheet PDF, read by drawnsheet.js
@@ -13,6 +14,8 @@ import {
   ATTRIBUTES, SKILLS, DISCIPLINES, CLANS, TEXT_KEYS, LIST_KEYS, blankSheet, int, cap,
   attr, skill, hunger, humanity, bloodPotency, willpowerMax, specialtiesFor,
 } from './v5.js';
+import { normalizeInvestigator, npcFromInvestigator } from './cocimport.js';
+import { gameOf } from './games.js';
 
 export const EXCHANGE_FORMAT = 'mundusmaker.character';
 
@@ -33,45 +36,63 @@ export function detectFormat(obj) {
   if (Array.isArray(obj.blocks) && obj.blocks.some((b) => b?.kind === 'sheet')) return 'mundusmaker-entry';
   if (obj.ephemeral && typeof obj.ephemeral === 'object' && obj.attributes && obj.skills) return 'progeny';
   if (obj.attributes && obj.skills && !obj.ephemeral) return 'sheet';
+  if (obj.characteristics && Array.isArray(obj.skills)) return 'coc-sheet';
   return null;
 }
 
+const CLEAN = { vtm5: (data) => normalizeSheet(data), coc7: (data) => normalizeInvestigator(data) };
+
 /**
- * Turns a parsed file into { name, data, source, portrait, warnings }.
- * Throws an Error with a plain explanation when the file can't be used.
+ * Turns a parsed file into { system, name, data, source, portrait, warnings }. `wanted` is the
+ * game it is for, when only one will do. Throws an Error with a plain explanation when the
+ * file can't be used.
  */
-export function importCharacter(obj) {
+export function importCharacter(obj, wanted = null) {
+  const c = readCharacter(obj, wanted);
+  if (wanted && c.system !== wanted) throw new Error(`${c.name} is a ${gameOf(c.system).name} character, and this chronicle plays ${gameOf(wanted).name}.`);
+  return c;
+}
+function readCharacter(obj, wanted) {
   const kind = detectFormat(obj);
+  const name = text(obj?.name, 80).trim() || 'Unnamed';
+  const made = (system, data, source, portrait = null) => ({ system, ...CLEAN[system](data), name, source, portrait });
   if (kind === 'mundusmaker') {
-    if (obj.system !== 'vtm5') {
-      throw new Error(`This MundusMaker character uses ${obj.system ? `the "${obj.system}" sheet` : 'an unknown sheet'}; only Vampire: The Masquerade 5e sheets can be played here.`);
+    if (!Object.hasOwn(CLEAN, String(obj.system))) {
+      throw new Error(`This MundusMaker character uses ${obj.system ? `the "${obj.system}" sheet` : 'an unknown sheet'}; only Vampire: The Masquerade 5e and Call of Cthulhu 7e sheets can be played here.`);
     }
     if (Number(obj.version) > 1) throw new Error('This character file comes from a newer MundusMaker. Update this site or export it again from an older MundusMaker.');
     const portrait = typeof obj.portrait === 'string' && /^data:image\/(png|jpeg|webp|gif);base64,/.test(obj.portrait) ? obj.portrait : null;
-    return { ...normalizeSheet(obj.data), name: text(obj.name, 80).trim() || 'Unnamed', source: 'mundusmaker', portrait };
+    return made(obj.system, obj.data, 'mundusmaker', portrait);
   }
   if (kind === 'mundusmaker-entry') {
-    const block = obj.blocks.find((b) => b?.kind === 'sheet' && b.system === 'vtm5');
-    if (!block) throw new Error('This MundusMaker entry has no Vampire: The Masquerade 5e sheet.');
-    return { ...normalizeSheet(block.data), name: text(obj.name, 80).trim() || 'Unnamed', source: 'mundusmaker', portrait: null };
+    const sheets = obj.blocks.filter((b) => b?.kind === 'sheet' && Object.hasOwn(CLEAN, String(b.system)));
+    const block = sheets.find((b) => b.system === wanted) ?? sheets[0];
+    if (!block) throw new Error('This MundusMaker entry has no Vampire: The Masquerade 5e or Call of Cthulhu 7e sheet.');
+    return made(block.system, block.data, 'mundusmaker');
   }
-  if (kind === 'progeny') return { ...fromProgeny(obj), source: 'progeny', portrait: null };
-  if (kind === 'sheet') return { ...normalizeSheet(obj), name: text(obj.name, 80).trim() || 'Unnamed', source: 'manual', portrait: null };
-  throw new Error("This doesn't look like a character file. Use a MundusMaker character file (⇩ Character file on a V5 sheet) or sheet PDF, a Progeny save file or PDF, or a filled-in official V5 character sheet (PDF).");
+  if (kind === 'progeny') return { system: 'vtm5', ...fromProgeny(obj), source: 'progeny', portrait: null };
+  if (kind === 'sheet') return made('vtm5', obj, 'manual');
+  if (kind === 'coc-sheet') return made('coc7', obj, 'manual');
+  throw new Error(wanted === 'coc7' ? "This doesn't look like a character file. Use a MundusMaker character file (⇩ Character file on a Call of Cthulhu sheet)."
+    : "This doesn't look like a character file. Use a MundusMaker character file (⇩ Character file on a V5 sheet) or sheet PDF, a Progeny save file or PDF, or a filled-in official V5 character sheet (PDF).");
 }
 
+/** A sheet the character creator made, cleaned up like any other -> what importCharacter returns. */
+export const fromCreator = (system, name, data) => ({ system, ...CLEAN[system](data), name: text(name, 80).trim() || 'Unnamed', source: 'creator', portrait: null });
+
 /** A picked file's bytes, a character file (JSON) or a character sheet PDF -> what importCharacter returns. */
-export async function importCharacterFile(input) {
+export async function importCharacterFile(input, wanted = null) {
   const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
   if (String.fromCharCode(...bytes.subarray(0, 1024)).includes('%PDF-')) {
+    if (wanted === 'coc7') throw new Error("Call of Cthulhu sheets can't be read from a PDF yet. Use a MundusMaker character file (⇩ Character file on the sheet).");
     const { characterFromPdf } = await import('./officialsheet.js');
-    return { ...(await characterFromPdf(bytes)), source: 'pdf', portrait: null };
+    return { system: 'vtm5', ...(await characterFromPdf(bytes)), source: 'pdf', portrait: null };
   }
   let obj;
   try { obj = JSON.parse(new TextDecoder().decode(bytes)); } catch {
     throw new Error("That file isn't a character file or a character sheet PDF.");
   }
-  return importCharacter(obj);
+  return importCharacter(obj, wanted);
 }
 
 // The Attribute each Skill's quick pool uses when an NPC is made from a full sheet: a usual
@@ -87,7 +108,8 @@ const POOL_ATTRIBUTE = {
  * (name, role, clan, description), Hunger, quick pools worked out from the sheet, and the rest
  * of the sheet summed up in the storyteller-only notes.
  */
-export function npcFromCharacter(name, d) {
+export function npcFromCharacter(name, d, system = 'vtm5') {
+  if (system === 'coc7') return npcFromInvestigator(name, d);
   const trained = SKILLS.filter((s) => skill(d, s) > 0);
   const pools = trained.map((s) => ({ label: `${cap(POOL_ATTRIBUTE[s])} + ${s}`, dice: attr(d, POOL_ATTRIBUTE[s]) + skill(d, s) }))
     .sort((a, b) => b.dice - a.dice).slice(0, 12);
@@ -95,14 +117,14 @@ export function npcFromCharacter(name, d) {
   const adv = list(d.advantages);
   const traits = (flaws) => adv.filter((a) => !!a.flaw === flaws).map((a) => `${a.name} ${int(a.dots, 0, 5, 0)}`).join(', ');
   const notes = [
-    [d.generation ? `Generation ${d.generation}` : '', `Blood Potency ${bloodPotency(d)}`, `Humanity ${humanity(d)}`, d.predatorType ? `Predator type: ${d.predatorType}` : ''].filter(Boolean).join(' · '),
+    [d.generation ? `Generation ${d.generation}` : '', `Blood Potency ${bloodPotency(d)}`, `Humanity ${humanity(d)}`, d.predatorType ? `Predator type: ${d.predatorType}` : ''].filter(Boolean).join(', '),
     `Attributes: ${ATTRIBUTES.map((a) => `${cap(a)} ${attr(d, a)}`).join(', ')}`,
     `Skills: ${trained.map((s) => { const sp = specialtiesFor(d, s); return `${s} ${skill(d, s)}${sp.length ? ` (${sp.join(', ')})` : ''}`; }).join(', ') || 'none'}`,
     list(d.disciplines).length ? `Disciplines: ${list(d.disciplines).map((x) => `${x.name} ${int(x.rating, 0, 5, 0)}${list(x.powers).length ? ` (${list(x.powers).map((p) => p.name).join(', ')})` : ''}`).join('; ')}` : '',
     list(d.rituals).length ? `Rituals: ${list(d.rituals).map((r) => r.name).join(', ')}` : '',
     traits(false) ? `Advantages: ${traits(false)}` : '', traits(true) ? `Flaws: ${traits(true)}` : '',
     list(d.touchstones).length ? `Touchstones: ${list(d.touchstones).map((t) => (t.conviction ? `${t.name} (${t.conviction})` : t.name)).join('; ')}` : '',
-    [d.ambition ? `Ambition: ${d.ambition}` : '', d.desire ? `Desire: ${d.desire}` : '', d.sire ? `Sire: ${d.sire}` : ''].filter(Boolean).join(' · '),
+    [d.ambition ? `Ambition: ${d.ambition}` : '', d.desire ? `Desire: ${d.desire}` : '', d.sire ? `Sire: ${d.sire}` : ''].filter(Boolean).join('\n'),
     d.history || '', d.notes || '',
   ].filter(Boolean).join('\n');
   return {
@@ -113,7 +135,8 @@ export function npcFromCharacter(name, d) {
 }
 
 /** Where a character came from, for "Imported from …". */
-export const SOURCE_LABEL = { mundusmaker: 'MundusMaker', progeny: 'Progeny', pdf: 'a character sheet PDF', manual: 'a blank sheet' };
+export const SOURCE_LABEL = { mundusmaker: 'MundusMaker', progeny: 'Progeny', pdf: 'a character sheet PDF' };
+export const originOf = (source) => ({ creator: 'Made with the character creator.', manual: 'Started from a blank sheet.' })[source] ?? `Imported from ${SOURCE_LABEL[source] || source}.`;
 
 /**
  * Cleans a V5 sheet into the shape the database stores (MundusMaker's vtm5 data):
@@ -271,7 +294,7 @@ export function exportCharacter(character, { portrait = null, app = 'Elysium' } 
     exported: new Date().toISOString(),
     app,
     name: character.name,
-    system: 'vtm5',
+    system: character.system ?? 'vtm5',
     data: character.data,
   };
   if (portrait) out.portrait = portrait;

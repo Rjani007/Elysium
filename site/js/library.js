@@ -2,7 +2,7 @@
 import { sb, q } from './supa.js';
 import { el, fail, toast, modal, confirmDialog, richText } from './util.js';
 import { mediaImg, mediaUrl, prepareImage, preparePdf, uploadMedia, removeMedia, dataUrlToFile, ACCEPT_IMAGES, ACCEPT_HANDOUTS } from './media.js';
-import { CLANS, parsePools } from './v5.js';
+import { loadGame } from './games.js';
 import { importCharacterFile, npcFromCharacter } from './importers.js';
 
 /**
@@ -26,60 +26,64 @@ function newItem(table) {
 
 // ---------- NPCs ----------
 
-export function npcCard(npc, extra = null) {
+/** `game` as games.js gives it: its emblem stands in for a missing portrait. */
+export function npcCard(npc, game, extra = null) {
   return el('article', { class: 'npc-card' },
-    el('div', { class: 'portrait' }, npc.portrait_path ? mediaImg(npc.portrait_path, { alt: '' }) : el('span', {}, '🦇')),
+    el('div', { class: 'portrait' }, npc.portrait_path ? mediaImg(npc.portrait_path, { alt: '' }) : el('span', {}, game.npcIcon)),
     el('div', { class: 'npc-text' },
       el('h3', {}, npc.name),
-      npc.title || npc.clan ? el('p', { class: 'muted small' }, [npc.title, npc.clan].filter(Boolean).join(' · ')) : null,
+      npc.title || npc.clan ? el('p', { class: 'muted small' }, [npc.title, npc.clan].filter(Boolean).join(', ')) : null,
       npc.description ? richText(npc.description) : null,
       extra));
 }
 
-/** Create or edit an NPC: its public card, and the secrets only storytellers ever read. */
+/**
+ * Create or edit an NPC: its public card, and the secrets only storytellers ever read.
+ * `chronicle` is its row, with at least { id, system }: what an NPC has depends on the game.
+ */
 export async function editNpc(chronicle, npc = null, onSaved = null) {
+  const game = await loadGame(chronicle.system);
+  const has = game.npcs;
   const secrets = npc ? (await q(sb.from('npc_secrets').select('*').eq('npc_id', npc.id)))[0] : null;
   const f = {
     name: el('input', { value: npc?.name || '', maxlength: 80, required: true }),
-    title: el('input', { value: npc?.title || '', maxlength: 120, placeholder: 'Prince of the city, the bartender at Lucky\'s…' }),
+    title: el('input', { value: npc?.title || '', maxlength: 120, placeholder: has.titles }),
     clan: el('input', { value: npc?.clan || '', maxlength: 60, list: 'clan-list', placeholder: 'As far as the players know' }),
-    description: el('textarea', { rows: 4, maxlength: 8000, placeholder: 'What the coterie knows. Players see this once you reveal the NPC.' }, npc?.description || ''),
-    notes: el('textarea', { rows: 4, maxlength: 20000, placeholder: 'Only storytellers ever see this.' }, secrets?.notes || ''),
+    description: el('textarea', { rows: 4, maxlength: 8000, placeholder: `${has.known}. Players see this once you reveal the NPC.` }, npc?.description || ''),
+    notes: el('textarea', { rows: 4, maxlength: 20000, placeholder: `Only ${game.gms} ever see this.` }, secrets?.notes || ''),
     hunger: el('input', { type: 'number', min: 0, max: 5, value: secrets?.hunger ?? 1 }),
-    pools: el('textarea', { rows: 3, placeholder: 'One per line: Label: dice\nPhysical: 6\nDominate: 7' },
-      (secrets?.pools || []).map((p) => `${p.label}: ${p.dice}`).join('\n')),
+    pools: el('textarea', { rows: 3, placeholder: has.placeholder }, (secrets?.pools || []).map(has.line).join('\n')),
     portrait: el('input', { type: 'file', accept: ACCEPT_IMAGES }),
   };
-  // A new NPC can start from a character sheet: a filled-in V5 sheet PDF, a MundusMaker
-  // character file or a Progeny save. Nothing is saved until "Add NPC".
+  // A new NPC can start from a character sheet. Nothing is saved until "Add NPC".
   let sheetPortrait = null;
-  const sheetFile = el('input', { type: 'file', accept: '.json,application/json,.pdf,application/pdf', hidden: true });
+  const sheetFile = el('input', { type: 'file', accept: game.files.accept, hidden: true });
   const sheetNote = el('div', {});
   sheetFile.addEventListener('change', async () => {
     const file = sheetFile.files[0];
     sheetFile.value = '';
     if (!file) return;
     try {
-      const { name, data, warnings, portrait } = await importCharacterFile(new Uint8Array(await file.arrayBuffer()));
-      const n = npcFromCharacter(name, data);
+      const { name, data, warnings, portrait } = await importCharacterFile(new Uint8Array(await file.arrayBuffer()), game.key);
+      const n = npcFromCharacter(name, data, game.key);
       f.name.value = n.name;
       f.title.value = n.title;
       f.clan.value = n.clan;
       f.description.value = n.description;
       f.notes.value = n.notes;
       f.hunger.value = n.hunger;
-      f.pools.value = n.pools.map((p) => `${p.label}: ${p.dice}`).join('\n');
+      f.pools.value = n.pools.map(has.line).join('\n');
       sheetPortrait = portrait ? dataUrlToFile(portrait) : null;
-      sheetNote.replaceChildren(el('p', { class: 'muted small' }, `Filled in from ${file.name}. Each quick pool pairs a Skill with a usual Attribute; change any before saving.`),
+      sheetNote.replaceChildren(el('p', { class: 'muted small' }, `Filled in from ${file.name}. ${has.filled}`),
         warnings.length ? el('details', {}, el('summary', { class: 'small' }, `${warnings.length} thing${warnings.length > 1 ? 's' : ''} to check`),
           el('ul', {}, warnings.map((w) => el('li', { class: 'small' }, w)))) : '');
     } catch (err) { fail(err); }
   });
   const poolNote = el('small', { class: 'form-note', role: 'alert', hidden: true });
   const readPools = () => {
-    const { pools, unread } = parsePools(f.pools.value);
-    poolNote.textContent = unread.length ? `Not understood: ${unread.map((l) => `“${l}”`).join(', ')}. Each line needs a name and 1 to 30 dice, like “Physical: 8”.`
-      : pools.length > 30 ? `That makes ${pools.length} pools; 30 is the most an NPC can have.` : '';
+    const { pools, unread } = has.read(f.pools.value);
+    poolNote.textContent = unread.length ? `Not understood: ${unread.map((l) => `"${l}"`).join(', ')}. ${has.shape}`
+      : pools.length > 30 ? `That makes ${pools.length} ${has.several}; 30 is the most an NPC can have.` : '';
     poolNote.hidden = !poolNote.textContent;
     return poolNote.hidden ? pools : null;
   };
@@ -99,8 +103,8 @@ export async function editNpc(chronicle, npc = null, onSaved = null) {
         const file = f.portrait.files[0] || sheetPortrait;
         const img = file ? await prepareImage(file, 900) : null;
         await fresh.undo();
-        const { id } = npc || await fresh.make({ chronicle_id: chronicle, ...card });
-        if (img) path = await uploadMedia({ chronicle, kind: 'npcs', id, ...img });
+        const { id } = npc || await fresh.make({ chronicle_id: chronicle.id, ...card });
+        if (img) path = await uploadMedia({ chronicle: chronicle.id, kind: 'npcs', id, ...img });
         await q(sb.from('npc_secrets').update({ notes: f.notes.value, hunger: Math.max(0, Math.min(5, Number(f.hunger.value) || 0)), pools }).eq('npc_id', id));
         if (npc || path) await q(sb.from('npcs').update({ ...card, ...(path && { portrait_path: path }) }).eq('id', id));
         if (path && npc?.portrait_path) removeMedia(npc.portrait_path).catch(() => {});
@@ -118,21 +122,21 @@ export async function editNpc(chronicle, npc = null, onSaved = null) {
   npc ? null : el('div', { class: 'stack-tight' },
     el('div', { class: 'row wrap' },
       el('button', { class: 'btn btn-small', type: 'button', onclick: () => sheetFile.click() }, '⇪ Fill in from a character sheet…'),
-      el('span', { class: 'muted small' }, 'A filled-in V5 sheet PDF, a MundusMaker character file or a Progeny save'), sheetFile),
+      el('span', { class: 'muted small' }, game.files.short), sheetFile),
     sheetNote),
   el('fieldset', {}, el('legend', {}, 'What players see once revealed'),
     el('label', { class: 'field' }, el('span', {}, 'Name'), f.name),
     el('div', { class: 'two-col' },
       el('label', { class: 'field' }, el('span', {}, 'Title or role'), f.title),
-      el('label', { class: 'field' }, el('span', {}, 'Clan'), f.clan)),
+      el('label', { class: 'field' }, el('span', {}, game.kind), f.clan)),
     el('label', { class: 'field' }, el('span', {}, 'Description'), f.description),
     el('label', { class: 'field' }, el('span', {}, 'Portrait'), f.portrait)),
-  el('fieldset', { class: 'secret' }, el('legend', {}, '🔒 Storyteller only'),
+  el('fieldset', { class: 'secret' }, el('legend', {}, `🔒 ${game.teller} only`),
     el('label', { class: 'field' }, el('span', {}, 'Notes'), f.notes),
-    el('div', { class: 'two-col' },
-      el('label', { class: 'field' }, el('span', {}, 'Hunger'), f.hunger),
-      el('label', { class: 'field' }, el('span', {}, 'Quick dice pools'), f.pools, poolNote))),
-  el('datalist', { id: 'clan-list' }, CLANS.map((c) => el('option', { value: c }))));
+    el('div', { class: has.hunger ? 'two-col' : 'stack' },
+      has.hunger ? el('label', { class: 'field' }, el('span', {}, 'Hunger'), f.hunger) : null,
+      el('label', { class: 'field' }, el('span', {}, has.rolls), f.pools, poolNote))),
+  el('datalist', { id: 'clan-list' }, has.kinds().map((c) => el('option', { value: c }))));
   const { close, dismiss } = modal(npc ? `Edit ${npc.name}` : 'New NPC', form, {
     wide: true,
     guard: true,

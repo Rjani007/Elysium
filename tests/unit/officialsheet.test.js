@@ -102,7 +102,7 @@ const CHECKED = { caption: '✔' }, STAINED = { caption: '✕' };
 // MundusMaker's "Official sheet…" fill draws a filled box and sets no caption
 const DRAWN = { drawn: 'q 0 G 0.6 w 0.5 0.5 9 9 re S 0 g 2 2 6 6 re f Q' };
 
-test('the synthetic sheet has the official sheet’s fields: 123 text, 279 boxes, 10 Humanity buttons', () => {
+test('the synthetic sheet has the official sheet\'s fields: 123 text, 279 boxes, 10 Humanity buttons', () => {
   const fields = officialFields();
   assert.equal(fields.length, 412);
   assert.equal(new Set(fields.map((f) => f.name)).size, 412);
@@ -114,7 +114,7 @@ test('the synthetic sheet has the official sheet’s fields: 123 text, 279 boxes
 test('a filled-in official sheet imports with dots, damage, Humanity and powers', async () => {
   const set = {
     Name: 'Celeste Marchand', Concept: 'Jazz singer', Predator: 'Siren', Chronicle: 'Chicago Nights', Ambition: 'Be adored', Clan: 'toreador',
-    Sire: 'Isolde', Desire: 'One more encore', Generation: '12th', Resonance: 'Sanguine', 'Clan Banes': 'Aesthetic fixation',
+    Sire: 'Donna', Desire: 'One more encore', Generation: '12th', Resonance: 'Sanguine', 'Clan Banes': 'Aesthetic fixation',
     'Blood Surge': 'Add 1 die', totalxp: '35', spentxp: '20 (15 left)', Notes: 'Lives above the club.',
     'Touchstones Convictions': 'Never harm a performer — Mara\nProtect the club',
     'AT.1.1.2.7': 'Singing, Jazz', 'AT.1.1.2.9': 'Seduction',
@@ -163,11 +163,11 @@ test('a filled-in official sheet imports with dots, damage, Humanity and powers'
   assert.match(d.notes, /^Lives above the club\.\n\nTouchstones & Convictions, from the sheet:\nProtect the club$/);
   assert.ok(warnings.some((w) => /Health box 3 \("o"\)/.test(w)), 'an unknown mark in a Health box is reported');
   assert.ok(warnings.some((w) => /went into the notes/.test(w)));
-  assert.equal(warnings.some((w) => /fifth dot/.test(w)), false, 'only row 5 has a fourth dot, so the shared box is row 5’s');
+  assert.equal(warnings.some((w) => /fifth dot/.test(w)), false, 'only row 5 has a fourth dot, so the shared box belongs to row 5');
 });
 
-test('MundusMaker’s drawn Humanity, ticks kept only in /AS, and the shared fifth dot', async () => {
-  const set = { Name: 'Viktor', Clan: 'Thin-blood', strength1: 'as-only', strength2: 'as-only', adflaw1: 'Haven', adflaw5: 'Contacts' };
+test('MundusMaker\'s drawn Humanity, ticks kept only in /AS, and the shared fifth dot', async () => {
+  const set = { Name: 'Frank', Clan: 'Thin-blood', strength1: 'as-only', strength2: 'as-only', adflaw1: 'Haven', adflaw5: 'Contacts' };
   tick(set, 'adflaw1-', 4); tick(set, 'adflaw5-', 4);
   set['adflaw1-5'] = true;
   for (let i = 0; i < 5; i++) set[`Button7.${i}`] = DRAWN;
@@ -185,7 +185,7 @@ test('empty, flattened and unknown PDFs explain themselves', async () => {
   await assert.rejects(characterFromPdf(officialPdf({})), /still empty/);
   await assert.rejects(characterFromPdf(progenyPdf({})), /still empty/);
   await assert.rejects(characterFromPdf(formPdf([], { acroForm: false })), /no fillable fields/);
-  await assert.rejects(characterFromPdf(formPdf([{ name: 'CharacterName', type: 'text', value: 'X' }])), /isn’t a sheet Elysium knows/);
+  await assert.rejects(characterFromPdf(formPdf([{ name: 'CharacterName', type: 'text', value: 'X' }])), /isn't a sheet Elysium knows/);
   await assert.rejects(characterFromPdf(new TextEncoder().encode('%PDF-1.7\nnothing here')), /damaged/);
 });
 
@@ -208,9 +208,9 @@ const progenyFields = (set = {}) => [...progenyFieldNames(), ...progenyExtra()].
 });
 const progenyPdf = (set, humanity = 0) => formPdf(progenyFields(set), { imagesOver: Array.from({ length: humanity }, (_, i) => `Humanity-${i + 1}`) });
 
-test('Progeny’s PDF imports, with Humanity read from the ticks it draws on the page', async () => {
+test('Progeny\'s PDF imports, with Humanity read from the ticks it draws on the page', async () => {
   const set = {
-    Name: 'Viktor Hale', pcDescription: 'Broad, scarred, always in a leather jacket', pcConcept: 'Bouncer with a past', Sect: 'Anarch', Resonance: 'Choleric',
+    Name: 'Frank Dolan', pcDescription: 'Broad, scarred, always in a leather jacket', pcConcept: 'Bouncer with a past', Sect: 'Anarch', Resonance: 'Choleric',
     'Predator type': 'Alleycat', Ambition: 'Own the club', Clan: 'Brujah', Sire: 'Mara',
     Desire: 'A quiet night', Title: '12', ClanBane: 'Violent temper', ClanCompulsion: 'Rebellion', BloodSurge: '1', Mend: '1 superficial damage',
     specBra: 'Grappling', specStree: 'Gangs, Drugs',
@@ -228,7 +228,7 @@ test('Progeny’s PDF imports, with Humanity read from the ticks it draws on the
   tick(set, 'Health-', 7); tick(set, 'WP-', 4); tick(set, 'BloodPotency-', 2);
 
   const { name, data: d, warnings } = await characterFromPdf(progenyPdf(set, 6));
-  assert.equal(name, 'Viktor Hale');
+  assert.equal(name, 'Frank Dolan');
   assert.equal(d.concept, 'Bouncer with a past');
   assert.equal(d.appearance, 'Broad, scarred, always in a leather jacket', 'Progeny writes its description in pcDescription');
   assert.equal(d.sect, 'Anarch');
@@ -267,7 +267,7 @@ test('Progeny’s PDF imports, with Humanity read from the ticks it draws on the
   assert.equal(d.xp.total, 15);
   assert.equal(d.notes, 'Has a motorbike.\n\nClan compulsion: Rebellion');
   assert.ok(warnings.some((w) => /Merits and Flaws together/.test(w)));
-  assert.ok(warnings.some((w) => /doesn’t carry Hunger/.test(w)));
+  assert.ok(warnings.some((w) => /doesn't carry Hunger/.test(w)));
 
   const unticked = await characterFromPdf(progenyPdf({ Name: 'Ana', 'Str-1': true }));
   assert.equal(unticked.data.humanity, 7);

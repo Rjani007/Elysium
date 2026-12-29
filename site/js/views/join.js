@@ -2,6 +2,7 @@
 import { call } from '../supa.js';
 import { el, fail } from '../util.js';
 import { go, topbar } from '../main.js';
+import { gameOf } from '../games.js';
 
 export async function render(root, code) {
   const info = (await call('invite_info', { p_code: code }))[0];
@@ -9,7 +10,7 @@ export async function render(root, code) {
   root.append(topbar({ href: '#/', label: 'Chronicles' }, 'Join'), body);
   if (!info) {
     body.append(el('h1', {}, 'That invite has expired'),
-      el('p', { class: 'muted' }, 'Ask your storyteller for a fresh link.'));
+      el('p', { class: 'muted' }, 'Ask whoever runs the game for a fresh link.'));
     return;
   }
   const join = el('button', {
@@ -22,6 +23,6 @@ export async function render(root, code) {
   body.append(el('div', { class: 'card stack center' },
     el('p', { class: 'eyebrow' }, 'You are invited to'),
     el('h1', {}, info.table_name),
-    el('p', { class: 'muted' }, `in the chronicle ${info.chronicle_name}`),
+    el('p', { class: 'muted' }, `in the chronicle ${info.chronicle_name}, a game of ${gameOf(info.system).name}`),
     join));
 }

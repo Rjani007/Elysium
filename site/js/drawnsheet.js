@@ -169,7 +169,7 @@ export function characterFromDrawing(drawing) {
   const system = drawing.length >= 2 ? bannerOf(drawing[0]) : null;
   if (!system) {
     if (drawing.some((p) => p.texts.some((t) => t.text === 'MundusMaker · character sheet'))) {
-      throw new Error('This MundusMaker sheet PDF uses the Standard layout, which can’t be read back. In MundusMaker, switch the sheet to Familiar layout and press Player sheet PDF again, or use ⇩ Character file.');
+      throw new Error("This MundusMaker sheet PDF uses the Standard layout, which can't be read back. In MundusMaker, switch the sheet to Familiar layout and press Player sheet PDF again, or use ⇩ Character file.");
     }
     return null;
   }
@@ -216,7 +216,7 @@ export function characterFromDrawing(drawing) {
     const [lx0, dotsX] = SKILL_X[i], base = 46.4 + 6.7 + r * 3.3875;
     sheet.skills[skill] = dotsAt(p1, dotsX, base, 5).value;
     const spec = p1.texts.filter((t) => t.x > lx0 + 0.25 && t.x < dotsX - 0.2 && t.y > base - 0.6 && t.y < base - 0.05).map((t) => t.text).join(' ').trim();
-    if (CLIPPED.test(spec)) clipped.push(`${skill}’s specialties`);
+    if (CLIPPED.test(spec)) clipped.push(`${skill}'s specialties`);
     for (const s of spec.replace(CLIPPED, '').split(/,\s*/)) if (s.trim()) sheet.specialties.push({ skill, name: s.trim() });
   }));
 
@@ -224,7 +224,7 @@ export function characterFromDrawing(drawing) {
   const maxima = {};
   for (const [key, label, at] of [['health', 'Health', 38.95], ['willpower', 'Willpower', 60.7]]) {
     const t = trackAt(p1, at, 42.0 + 2.55);
-    if (!t) { warnings.push(`The ${label} boxes couldn’t be read, so ${label} is undamaged.`); continue; }
+    if (!t) { warnings.push(`The ${label} boxes couldn't be read, so ${label} is undamaged.`); continue; }
     sheet[key] = { superficial: t.superficial, aggravated: t.aggravated };
     maxima[key] = t.max;
   }
@@ -267,7 +267,7 @@ export function characterFromDrawing(drawing) {
   const hunger = boxesAt(p1, 48.4, base - 1.25, 5), humanity = boxesAt(p1, 71.4, base - 1.25, 10);
   sheet.hunger = hunger ? hunger.filter((b) => b.tone === 'ink').length : 1;
   if (humanity) sheet.humanity = humanity.filter((b) => b.tone === 'ink').length;
-  else warnings.push('The Humanity boxes couldn’t be read, so Humanity starts at 7.');
+  else warnings.push("The Humanity boxes couldn't be read, so Humanity starts at 7.");
 
   // page 2: three text areas, then advantages and notes on the left, potency, experience and the table on the right
   const area = (pg, x0, x1, first, bottom, width, title) => {

@@ -1,14 +1,16 @@
 // A chronicle: its tables and invite links, characters, and for storytellers the NPCs,
 // handouts, music and members.
 import { sb, q, call, currentUser } from '../supa.js';
-import { el, fail, toast, copyText, promptDialog, confirmDialog, compareNames, modal, downloadJson, fmtDay, nth } from '../util.js';
+import { el, fail, toast, copyText, promptDialog, confirmDialog, compareNames, modal, downloadJson, fmtDay } from '../util.js';
 import { go, topbar } from '../main.js';
 import { importCharacterFile, exportCharacter, exportFileName, SOURCE_LABEL } from '../importers.js';
-import { blankSheet, youtubeId } from '../v5.js';
+import { youtubeId } from '../v5.js';
+import { loadGame } from '../games.js';
 import { mediaImg, mediaUrl, dataUrlToFile, prepareImage, uploadMedia, removeChronicleMedia } from '../media.js';
 import { npcCard, editNpc, editHandout, openHandout, HANDOUT_ICON } from '../library.js';
 import { revealControl, revealsByItem } from '../reveal.js';
 import { notesPanel } from '../notes.js';
+import { draftOf } from './create.js';
 
 const TABS = [
   ['tables', 'Tables'], ['characters', 'Characters'], ['notes', 'Notes'], ['npcs', 'NPCs', true], ['handouts', 'Handouts', true],
@@ -25,7 +27,8 @@ export async function render(root, chronicleId, tab = 'tables') {
   const isST = members.some((m) => m.user_id === me.id && m.role === 'storyteller');
   if (!TABS.some(([key, , st]) => key === tab && (!st || isST))) tab = 'tables';
 
-  const ctx = { chronicle: chronicleId, chronicleRow: chronicle, members, isST, me, tables: [] };
+  const game = await loadGame(chronicle.system);
+  const ctx = { chronicle: chronicleId, chronicleRow: chronicle, game, members, isST, me, tables: [] };
   ctx.tables = await q(sb.from('game_tables').select('*').eq('chronicle_id', chronicleId).order('created_at'));
 
   const panel = el('section', { class: 'tab-panel' });
@@ -33,7 +36,8 @@ export async function render(root, chronicleId, tab = 'tables') {
     el('main', { class: 'page' },
       el('div', { class: 'page-head' },
         el('h1', {}, chronicle.name),
-        el('span', { class: `badge badge-${isST ? 'storyteller' : 'player'}` }, isST ? 'Storyteller' : 'Player')),
+        el('span', { class: `badge badge-${isST ? 'storyteller' : 'player'}` }, isST ? game.teller : 'Player'),
+        el('span', { class: 'muted small' }, `${game.icon} ${game.name}`)),
       chronicle.description ? el('p', { class: 'muted lead' }, chronicle.description) : null,
       el('nav', { class: 'tabs', role: 'tablist' }, TABS.filter(([, , st]) => !st || isST).map(([key, label]) =>
         el('a', { href: `#/c/${chronicleId}/${key}`, role: 'tab', class: key === tab ? 'active' : '', 'aria-selected': String(key === tab) }, label))),
@@ -52,14 +56,14 @@ async function notesTab(ctx) {
   const panel = notesPanel(ctx.chronicle);
   await panel.refresh();
   return el('div', { class: 'stack notes-page' },
-    el('p', { class: 'muted small' }, `Your own notes for this chronicle, saved as you type. Nobody else can read them, ${ctx.isST ? 'players and other storytellers included' : 'not even the storyteller'}. At a table they are in the Notes tab.`),
+    el('p', { class: 'muted small' }, `Your own notes for this chronicle, saved as you type. Nobody else can read them, ${ctx.isST ? `players and other ${ctx.game.gms} included` : `not even the ${ctx.game.gm}`}. At a table they are in the Notes tab.`),
     panel.node);
 }
 
 // ---------- Tables ----------
 
 async function tables(ctx, redraw) {
-  const { isST, chronicle } = ctx;
+  const { isST, chronicle, game } = ctx;
   ctx.tables = await q(sb.from('game_tables').select('*').eq('chronicle_id', chronicle).order('created_at'));
   const seats = await q(sb.from('seats').select('table_id, user_id').eq('chronicle_id', chronicle));
   const invites = isST ? await q(sb.from('table_invites').select('*').eq('chronicle_id', chronicle)) : [];
@@ -78,7 +82,7 @@ async function tables(ctx, redraw) {
     return el('article', { class: 'card stack' },
       el('div', { class: 'row spread wrap' },
         el('div', { class: 'row' }, el('h2', {}, t.name), isST ? el('button', { class: 'link-btn', onclick: () => renameTable(t) }, 'Rename') : null),
-        el('a', { class: 'btn btn-primary', href: `#/t/${t.id}` }, 'Open table →')),
+        el('a', { class: 'btn btn-primary', href: `#/t/${t.id}` }, 'Open table')),
       el('div', { class: 'row wrap' },
         seated.length ? seated.map((s) => el('span', { class: 'chip' }, name(s.user_id),
           isST ? el('button', {
@@ -115,11 +119,11 @@ async function tables(ctx, redraw) {
   });
 
   return el('div', { class: 'stack' },
-    ctx.tables.length ? el('div', { class: 'cards' }, cards) : el('p', { class: 'muted' }, isST ? 'No tables yet.' : 'You are not seated at any table in this chronicle yet. Ask your storyteller.'),
+    ctx.tables.length ? el('div', { class: 'cards' }, cards) : el('p', { class: 'muted' }, isST ? 'No tables yet.' : `You are not seated at any table in this chronicle yet. Ask your ${game.gm}.`),
     isST ? el('button', {
       class: 'btn',
       onclick: async () => {
-        const n = await promptDialog('New table', { label: 'Name', placeholder: 'The Anarch table, Side session…', maxlength: 60 });
+        const n = await promptDialog('New table', { label: 'Name', placeholder: game.examples.table, maxlength: 60 });
         if (!n) return;
         try { await call('create_table', { p_chronicle: ctx.chronicle, p_name: n }); redraw(); } catch (err) { fail(err); }
       },
@@ -130,13 +134,13 @@ async function tables(ctx, redraw) {
 // ---------- Characters ----------
 
 async function characters(ctx, redraw) {
-  const { isST, me, chronicle } = ctx;
-  const rows = await q(sb.from('characters').select('id, name, owner_id, source, portrait_path, updated_at, data->clan, data->generation, data->predatorType')
+  const { isST, me, chronicle, game } = ctx;
+  const rows = await q(sb.from('characters').select(['id, name, owner_id, source, portrait_path, updated_at', ...game.listed.map((key) => `data->${key}`)].join(', '))
     .eq('chronicle_id', chronicle));
   rows.sort((a, b) => compareNames(a.name, b.name));
   const owner = (id) => ctx.members.find((m) => m.user_id === id)?.display_name || 'a former member';
 
-  const fileInput = el('input', { type: 'file', accept: '.json,application/json,.pdf,application/pdf', hidden: true });
+  const fileInput = el('input', { type: 'file', accept: game.files.accept, hidden: true });
   fileInput.addEventListener('change', async () => {
     const file = fileInput.files[0];
     fileInput.value = '';
@@ -145,43 +149,36 @@ async function characters(ctx, redraw) {
 
   return el('div', { class: 'stack' },
     el('div', { class: 'row wrap' },
-      el('button', { class: 'btn btn-primary', onclick: () => fileInput.click() }, '⇪ Import a character'),
+      el('a', { class: 'btn btn-primary', href: `#/c/${chronicle}/create` }, draftOf(chronicle) ? 'Continue your new character' : '+ Create a character'),
+      el('button', { class: 'btn', onclick: () => fileInput.click() }, '⇪ Import a character'),
       el('button', {
         class: 'btn',
         onclick: async () => {
           const name = await promptDialog('New character', { label: 'Name', maxlength: 80 });
           if (!name) return;
-          try { go(`#/ch/${await call('create_character', { p_chronicle: chronicle, p_name: name, p_data: blankSheet(), p_source: 'manual' })}`); } catch (err) { fail(err); }
+          try { go(`#/ch/${await call('create_character', { p_chronicle: chronicle, p_name: name, p_data: game.blank(), p_source: 'manual' })}`); } catch (err) { fail(err); }
         },
       }, '+ Fill in a blank sheet'),
       fileInput),
-    el('p', { class: 'muted small' }, 'Imports take MundusMaker character files (⇩ Character file on a V5 sheet) or sheet PDFs (Player sheet PDF), ' +
-      'Progeny save files (Save File) or PDFs (Download PDF), and the official fillable V5 character sheet, filled in and saved as a PDF. ' +
-      (isST ? 'You see every character in the chronicle.' : 'Only you and the storytellers see your characters.')),
+    el('p', { class: 'muted small' }, `${game.files.note} ${isST ? 'You see every character in the chronicle.' : `Only you and the ${game.gms} see your characters.`}`),
     rows.length ? el('div', { class: 'cards' }, rows.map((c) => el('a', { class: 'card card-link char-card', href: `#/ch/${c.id}` },
-      el('div', { class: 'portrait small' }, c.portrait_path ? mediaImg(c.portrait_path, { alt: '' }) : el('span', {}, '🩸')),
+      el('div', { class: 'portrait small' }, c.portrait_path ? mediaImg(c.portrait_path, { alt: '' }) : el('span', {}, game.icon)),
       el('div', {},
         el('h3', {}, c.name),
-        el('p', { class: 'muted small' }, [c.clan || 'Clan unknown', c.generation ? `${nth(c.generation)} generation` : '', c.predatorType].filter(Boolean).join(' · ')),
+        el('p', { class: 'muted small' }, game.facts(c)),
         isST && c.owner_id !== me.id ? el('p', { class: 'small' }, `Played by ${owner(c.owner_id)}`) : null))))
       : el('p', { class: 'muted' }, 'No characters yet.'));
 }
 
 async function importDialog(ctx, file) {
-  const { name, data, warnings, source, portrait } = await importCharacterFile(new Uint8Array(await file.arrayBuffer()));
+  const { name, data, warnings, source, portrait } = await importCharacterFile(new Uint8Array(await file.arrayBuffer()), ctx.game.key);
   const nameInput = el('input', { value: name, maxlength: 80, required: true });
   const ownerSelect = ctx.isST ? el('select', {}, ctx.members.map((m) => el('option', { value: m.user_id, selected: m.user_id === ctx.me.id }, m.user_id === ctx.me.id ? `${m.display_name} (you)` : m.display_name))) : null;
-  const d = data;
-  const discs = d.disciplines.map((x) => `${x.name} ${x.rating}`).join(', ');
   const { close } = modal('Import a character', el('div', { class: 'stack' },
     el('p', { class: 'muted small' }, `From ${source === 'manual' ? 'a sheet file' : SOURCE_LABEL[source]}.`),
     el('label', { class: 'field' }, el('span', {}, 'Name'), nameInput),
     ownerSelect ? el('label', { class: 'field' }, el('span', {}, 'Played by'), ownerSelect) : null,
-    el('dl', { class: 'facts' },
-      el('dt', {}, 'Clan'), el('dd', {}, d.clan || '—'),
-      el('dt', {}, 'Generation'), el('dd', {}, String(d.generation)),
-      el('dt', {}, 'Disciplines'), el('dd', {}, discs || '—'),
-      el('dt', {}, 'Hunger / Humanity'), el('dd', {}, `${d.hunger} / ${d.humanity}`)),
+    el('dl', { class: 'facts' }, ctx.game.summary(data).map(([label, value]) => [el('dt', {}, label), el('dd', {}, value)])),
     portrait ? el('p', { class: 'small' }, '🖼 The portrait comes along too.') : null,
     warnings.length ? el('details', {}, el('summary', {}, `${warnings.length} thing${warnings.length > 1 ? 's' : ''} to check`),
       el('ul', {}, warnings.map((w) => el('li', { class: 'small' }, w)))) : null), {
@@ -229,16 +226,17 @@ export async function exportCharacterFile(character) {
 // ---------- NPCs ----------
 
 async function npcs(ctx, redraw) {
+  const { game, chronicleRow } = ctx;
   const rows = await q(sb.from('npcs').select('*').eq('chronicle_id', ctx.chronicle));
   rows.sort((a, b) => compareNames(a.name, b.name));
   const reveals = await revealsByItem(ctx.chronicle);
   return el('div', { class: 'stack' },
     el('div', { class: 'row wrap' },
-      el('button', { class: 'btn btn-primary', onclick: () => editNpc(ctx.chronicle, null, redraw) }, '+ Add an NPC')),
-    el('p', { class: 'muted small' }, 'NPCs stay hidden until you reveal them to a table or a player. Players only ever see the name, title, clan, description and portrait; notes and dice pools stay yours.'),
-    rows.length ? el('div', { class: 'npc-grid' }, rows.map((n) => npcCard(n, el('div', { class: 'stack-tight' },
+      el('button', { class: 'btn btn-primary', onclick: () => editNpc(chronicleRow, null, redraw) }, '+ Add an NPC')),
+    el('p', { class: 'muted small' }, `NPCs stay hidden until you reveal them to a table or a player. Players only ever see the name, title, ${game.kind.toLowerCase()}, description and portrait; notes and ${game.npcs.several} stay yours.`),
+    rows.length ? el('div', { class: 'npc-grid' }, rows.map((n) => npcCard(n, game, el('div', { class: 'stack-tight' },
       revealControl(ctx, { kind: 'npc', id: n.id }, reveals.get(n.id) || [], redraw),
-      el('button', { class: 'link-btn', onclick: () => editNpc(ctx.chronicle, n, redraw) }, 'Edit')))))
+      el('button', { class: 'link-btn', onclick: () => editNpc(chronicleRow, n, redraw) }, 'Edit')))))
       : el('p', { class: 'muted' }, 'No NPCs yet.'));
 }
 
@@ -254,7 +252,7 @@ async function handouts(ctx, redraw) {
     rows.length ? el('div', { class: 'list' }, rows.map((h) => el('article', { class: 'list-row' },
       el('button', { class: 'list-main', onclick: () => openHandout(h).catch(fail) },
         el('span', { class: 'list-icon' }, HANDOUT_ICON[h.kind]),
-        el('span', {}, el('strong', {}, h.title), el('span', { class: 'muted small' }, ` · ${fmtDay(h.created_at)}`))),
+        el('span', {}, el('strong', {}, h.title), el('span', { class: 'muted small' }, ` ${fmtDay(h.created_at)}`))),
       revealControl(ctx, { kind: 'handout', id: h.id }, reveals.get(h.id) || [], redraw),
       el('button', { class: 'link-btn', onclick: () => editHandout(ctx.chronicle, h, redraw) }, 'Edit'))))
       : el('p', { class: 'muted' }, 'No handouts yet.'));
@@ -266,7 +264,7 @@ async function music(ctx, redraw) {
   const tracks = await q(sb.from('tracks').select('*').eq('chronicle_id', ctx.chronicle).order('mood').order('title'));
   const link = el('input', { placeholder: 'YouTube link', required: true });
   const title = el('input', { placeholder: 'Title', maxlength: 120, required: true });
-  const mood = el('input', { placeholder: 'Mood (Elysium, combat, chase…)', maxlength: 40, list: 'moods' });
+  const mood = el('input', { placeholder: ctx.game.examples.mood, maxlength: 40, list: 'moods' });
   const moods = [...new Set(tracks.map((t) => t.mood).filter(Boolean))];
   const bulk = el('textarea', { rows: 4, placeholder: 'One per line: Title | YouTube link | mood (optional)' });
   const add = async (rows) => {
@@ -309,7 +307,7 @@ async function music(ctx, redraw) {
 // ---------- Members ----------
 
 async function membersTab(ctx, redraw) {
-  const { isST, me, chronicle } = ctx;
+  const { isST, me, chronicle, game } = ctx;
   const fresh = await q(sb.from('chronicle_members').select('user_id, role, joined_at, profile:profiles(display_name)').eq('chronicle_id', chronicle));
   for (const m of fresh) m.display_name = m.profile?.display_name || 'Player';
   ctx.members = fresh.sort((a, b) => (a.role === b.role ? compareNames(a.display_name, b.display_name) : a.role === 'storyteller' ? -1 : 1));
@@ -318,15 +316,15 @@ async function membersTab(ctx, redraw) {
     const sure = await confirmDialog(up
       ? `${m.display_name} will see every sheet, NPC notes, handouts you haven't revealed, private rolls and whispers, old ones included. They lose their seat at every table here, and can run the game as you do, even delete the chronicle.`
       : `${m.display_name} will no longer see secrets or other players' sheets, or run the game. They need a seat before they can play at a table.`,
-    { title: `Make ${m.display_name} a ${up ? 'storyteller' : 'player'}?`, ok: up ? 'Make storyteller' : 'Make player', danger: up });
+    { title: `Make ${m.display_name} a ${up ? game.gm : 'player'}?`, ok: up ? `Make ${game.gm}` : 'Make player', danger: up });
     if (!sure) return;
     try { await call('set_member_role', { p_chronicle: chronicle, p_user: m.user_id, p_role: up ? 'storyteller' : 'player' }); redraw(); } catch (err) { fail(err); }
   }
   return el('div', { class: 'stack' },
     el('div', { class: 'list' }, ctx.members.map((m) => el('div', { class: 'list-row' },
       el('span', { class: 'list-main' }, el('strong', {}, m.display_name), m.user_id === me.id ? el('span', { class: 'muted' }, ' (you)') : null),
-      el('span', { class: `badge badge-${m.role}` }, m.role === 'storyteller' ? 'Storyteller' : 'Player'),
-      isST && m.user_id !== me.id ? el('button', { class: 'link-btn', onclick: () => changeRole(m) }, m.role === 'storyteller' ? 'Make player' : 'Make storyteller') : null,
+      el('span', { class: `badge badge-${m.role}` }, m.role === 'storyteller' ? game.teller : 'Player'),
+      isST && m.user_id !== me.id ? el('button', { class: 'link-btn', onclick: () => changeRole(m) }, m.role === 'storyteller' ? 'Make player' : `Make ${game.gm}`) : null,
       isST && m.user_id !== me.id ? el('button', {
         class: 'link-btn danger',
         onclick: async () => {
@@ -337,7 +335,7 @@ async function membersTab(ctx, redraw) {
     el('button', {
       class: 'btn',
       onclick: async () => {
-        if (!await confirmDialog('Leave this chronicle? You lose access to it and your characters in it stay with the storytellers.', { ok: 'Leave', danger: true })) return;
+        if (!await confirmDialog(`Leave this chronicle? You lose access to it and your characters in it stay with the ${game.gms}.`, { ok: 'Leave', danger: true })) return;
         try { await call('remove_member', { p_chronicle: chronicle, p_user: me.id }); go('#/'); } catch (err) { fail(err); }
       },
     }, 'Leave this chronicle'));
@@ -346,7 +344,7 @@ async function membersTab(ctx, redraw) {
 // ---------- Settings ----------
 
 async function settings(ctx) {
-  const c = ctx.chronicleRow;
+  const { chronicleRow: c, game } = ctx;
   const name = el('input', { value: c.name, maxlength: 80, required: true });
   const description = el('textarea', { rows: 3, maxlength: 4000 }, c.description);
   return el('div', { class: 'stack narrow-block' },
@@ -359,6 +357,7 @@ async function settings(ctx) {
     },
     el('label', { class: 'field' }, el('span', {}, 'Name'), name),
     el('label', { class: 'field' }, el('span', {}, 'Description'), description),
+    el('p', { class: 'muted small' }, `Plays ${game.name}, ${game.edition}. A chronicle keeps the game it was started with.`),
     el('button', { class: 'btn btn-primary', type: 'submit' }, 'Save')),
     el('div', { class: 'card stack danger-zone' },
       el('h2', {}, 'Delete this chronicle'),

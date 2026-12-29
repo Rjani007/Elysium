@@ -4,19 +4,20 @@ import { el, fail, toast, confirmDialog, promptDialog, ifChanged } from '../util
 import { go, topbar } from '../main.js';
 import { sheetView, sheetArrived } from '../sheet.js';
 import { goLive } from '../live.js';
-import { importCharacterFile, SOURCE_LABEL } from '../importers.js';
+import { importCharacterFile, originOf } from '../importers.js';
+import { loadGame } from '../games.js';
 import { mediaImg, prepareImage, uploadMedia, removeMedia, removeMediaFolder, ACCEPT_IMAGES } from '../media.js';
 import { exportCharacterFile } from './chronicle.js';
 
 export async function render(root, id) {
   const [c] = await q(sb.from('characters').select('*').eq('id', id));
   if (!c) throw new Error("This character doesn't exist, or it isn't yours to see.");
-  const [chronicle] = await q(sb.from('chronicles').select('id, name').eq('id', c.chronicle_id));
+  const [[chronicle], game] = await Promise.all([q(sb.from('chronicles').select('id, name').eq('id', c.chronicle_id)), loadGame(c.system)]);
   const me = currentUser();
   const sheet = sheetView(c, { editable: true });
 
   const portrait = el('div', { class: 'portrait large' });
-  const drawPortrait = ifChanged(() => c.portrait_path, () => portrait.replaceChildren(c.portrait_path ? mediaImg(c.portrait_path, { alt: c.name }) : el('span', {}, '🩸')));
+  const drawPortrait = ifChanged(() => c.portrait_path, () => portrait.replaceChildren(c.portrait_path ? mediaImg(c.portrait_path, { alt: c.name }) : el('span', {}, game.icon)));
   drawPortrait();
   const portraitInput = el('input', { type: 'file', accept: ACCEPT_IMAGES, hidden: true });
   portraitInput.addEventListener('change', async () => {
@@ -35,14 +36,14 @@ export async function render(root, id) {
   });
 
   const title = el('h1', {}, c.name);
-  const replaceInput = el('input', { type: 'file', accept: '.json,application/json,.pdf,application/pdf', hidden: true });
+  const replaceInput = el('input', { type: 'file', accept: game.files.accept, hidden: true });
   replaceInput.addEventListener('change', async () => {
     const file = replaceInput.files[0];
     replaceInput.value = '';
     if (!file) return;
     try {
-      const parsed = await importCharacterFile(new Uint8Array(await file.arrayBuffer()));
-      const question = [`Replace ${c.name}'s whole sheet with the one in this file (${parsed.name})? Damage, hunger and XP come from the file too.`,
+      const parsed = await importCharacterFile(new Uint8Array(await file.arrayBuffer()), game.key);
+      const question = [`Replace ${c.name}'s whole sheet with the one in this file (${parsed.name})? ${game.files.replaces} come from the file too.`,
         parsed.warnings.length ? el('ul', { class: 'small' }, parsed.warnings.map((w) => el('li', {}, w))) : null];
       if (!await confirmDialog(question, { ok: 'Replace sheet' })) return;
       const data = await call('replace_character_data', { p_id: c.id, p_data: parsed.data, p_source: parsed.source });
@@ -84,8 +85,8 @@ export async function render(root, id) {
               },
             }, 'Rename')),
           el('p', { class: 'muted small' },
-            c.owner_id === me.id ? 'Your character.' : 'You are seeing this as a storyteller.',
-            ` Imported from ${SOURCE_LABEL[c.source] || c.source}.`),
+            c.owner_id === me.id ? 'Your character.' : `You are seeing this as a ${game.gm}.`,
+            ` ${originOf(c.source)}`),
           el('div', { class: 'row wrap' },
             el('button', { class: 'btn', onclick: () => exportCharacterFile({ ...c, data: sheet.data }).catch(fail) }, '⇩ Export for MundusMaker'),
             el('button', { class: 'btn', onclick: () => replaceInput.click() }, '⇪ Replace from a file'),

@@ -19,7 +19,7 @@ import net from 'node:net';
 import { tmpdir } from 'node:os';
 import { extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { localEnv, rpc, rows, sheet, wait } from '../db/helpers.js';
+import { investigator, localEnv, rpc, rows, sheet, wait } from '../db/helpers.js';
 
 const SITE = resolve(process.env.ELYSIUM_SITE || fileURLToPath(new URL('../../site', import.meta.url)));
 const BROWSERS = [process.env.ELYSIUM_BROWSER,
@@ -156,9 +156,9 @@ export async function browser() {
       return result.value;
     };
     const mouse = (type, x, y) => cdp('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1 });
-    /** Where the middle of an element is, once it is in view. */
+    /** Where the middle of an element is, once it is in view (at once: the feed would glide there). */
     const middle = async (js) => {
-      const at = await until(() => ev(`(() => { const n = ${js}; if (!n) return null; n.scrollIntoView({ block: 'center' });
+      const at = await until(() => ev(`(() => { const n = ${js}; if (!n) return null; n.scrollIntoView({ block: 'center', behavior: 'instant' });
         const r = n.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2, top = document.elementFromPoint(x, y);
         return { x, y, over: !top || n.contains(top) || top.contains(n) ? null : top.outerHTML.slice(0, 80) }; })()`), js);
       if (at.over) throw new Error(`${js} is under ${at.over}`);
@@ -227,8 +227,9 @@ export async function browser() {
 }
 
 /** Makes a character for `user` in a chronicle, and sits them down with it at `table`. */
-export async function play(user, { chronicle, table }, name, data = {}) {
-  const id = await rpc(user, 'create_character', { p_chronicle: chronicle, p_name: name, p_source: 'manual', p_data: sheet({ disciplines: [{ name: 'Presence', rating: 2, powers: [] }], hunger: 1, ...data }) });
+export async function play(user, { chronicle, table, system }, name, data = {}) {
+  const id = await rpc(user, 'create_character', { p_chronicle: chronicle, p_name: name, p_source: 'manual',
+    p_data: system === 'coc7' ? investigator(data) : sheet({ disciplines: [{ name: 'Presence', rating: 2, powers: [] }], hunger: 1, ...data }) });
   await rpc(user, 'choose_character', { p_table: table, p_character: id });
   return id;
 }

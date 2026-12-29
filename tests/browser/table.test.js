@@ -15,7 +15,7 @@ async function night() {
   const [ana, ben] = world.players;
   return {
     ...world, ana, ben, at: `#/t/${world.table}`,
-    isolde: await play(ana, world, 'Isolde'), marcus: await play(ben, world, 'Marcus'),
+    donna: await play(ana, world, 'Donna'), marcus: await play(ben, world, 'Marcus'),
     say: (who, text) => rpc(who, 'send_message', { p_table: world.table, p_body: text }),
     roll: (who, label, more = {}) => rpc(who, 'roll_pool', { p_table: world.table, p_pool: 4, p_label: label, ...more }),
   };
@@ -65,13 +65,13 @@ test('a tab that slept for a while catches up when it is looked at again', async
 });
 
 test('typing in the dice tray is not interrupted by the sheet, a roll or a message', async (t) => {
-  const { st, ana, ben, at, isolde, say, roll } = await night();
+  const { st, ana, ben, at, donna, say, roll } = await night();
   const p = await b.open(t, st, at);
   const label = `document.querySelector('.tray-go input')`;
   await p.click(label);
   await p.type('The Sheriff str');
   await p.ev(`window.box = ${label}`);
-  await patch(ana, isolde, ['health'], { superficial: 1, aggravated: 0 });
+  await patch(ana, donna, ['health'], { superficial: 1, aggravated: 0 });
   await say(ben, 'Look out!');
   await roll(ben, 'Dodge');
   await p.sees(feed('Dodge'));
@@ -82,7 +82,7 @@ test('typing in the dice tray is not interrupted by the sheet, a roll or a messa
   const difficulty = `document.querySelector('.tray input[aria-label^="Difficulty"]')`;
   await p.click(difficulty);
   await p.type('1');
-  await patch(ana, isolde, ['health'], { superficial: 2, aggravated: 0 });
+  await patch(ana, donna, ['health'], { superficial: 2, aggravated: 0 });
   await say(ben, 'Again!');
   await p.sees(feed('Again!'));
   await p.type('2');
@@ -106,7 +106,7 @@ test('a Difficulty being typed on a roll outlasts the next message, and then Rol
 });
 
 test('a roll counts the dot that was clicked just before it, and two clicks are one roll', async (t) => {
-  const { ana, at, isolde } = await night();
+  const { ana, at, donna } = await night();
   const p = await b.open(t, ana, at);
   await p.cdp('Network.emulateNetworkConditions', { offline: false, latency: 200, downloadThroughput: -1, uploadThroughput: -1 });
   await p.click(`button('Strength')`);
@@ -115,14 +115,14 @@ test('a roll counts the dot that was clicked just before it, and two clicks are 
   for (const type of ['mousePressed', 'mouseReleased', 'mousePressed', 'mouseReleased']) await p.mouse(type, x, y);
   await p.sees(`all('.feed .roll').length`);
   await p.quiet(600);
-  const made = await rows(ana, 'rolls', (q) => q.eq('character_id', isolde));
+  const made = await rows(ana, 'rolls', (q) => q.eq('character_id', donna));
   assert.deepEqual(made.map((r) => r.regular.length + r.hunger_dice.length), [5]);
-  assert.equal((await saved(ana, isolde)).attributes.strength, 5);
+  assert.equal((await saved(ana, donna)).attributes.strength, 5);
 });
 
 test('a re-roll that could not be sent can be tried again with the same dice', async (t) => {
-  const { ana, at, isolde, roll } = await night();
-  await roll(ana, 'Reading the room', { p_character: isolde, p_pool: 6 });
+  const { ana, at, donna, roll } = await night();
+  await roll(ana, 'Reading the room', { p_character: donna, p_pool: 6 });
   const p = await b.open(t, ana, at);
   await p.click(`button('🗘 Spend Willpower')`);
   await p.click(`document.querySelector('.feed [data-i="1"]')`);
@@ -133,7 +133,7 @@ test('a re-roll that could not be sent can be tried again with the same dice', a
   assert.equal(await p.ev(`document.querySelectorAll('.feed .die-selected').length`), 2);
   await p.cdp('Network.setBlockedURLs', { urls: [] });
   await p.click(`button('Re-roll')`);
-  await until(async () => (await rows(ana, 'rolls', (q) => q.eq('character_id', isolde))).length === 2, 'the re-roll');
+  await until(async () => (await rows(ana, 'rolls', (q) => q.eq('character_id', donna))).length === 2, 'the re-roll');
   await p.sees(feed('Re-rolled with Willpower'));
 });
 

@@ -37,7 +37,7 @@ export function notesPanel(chronicleId) {
         ? el('div', { class: 'list' }, notes.map((n) => el('button', { class: 'list-row note-row', onclick: () => openNote(n) },
           el('span', { class: 'note-row-head' }, el('strong', {}, labelOf(n)), el('span', { class: 'muted small' }, when(n.updated_at))),
           n.title.trim() && n.preview?.trim() ? el('span', { class: 'muted small note-snippet' }, n.preview.trim().split('\n')[0]) : null)))
-        : el('p', { class: 'muted small' }, 'No notes yet. Jot down names, clues, debts and plans: nobody else sees them.'));
+        : el('p', { class: 'muted small' }, 'No notes yet. Nobody else can read what you write here.'));
   }
 
   async function openNote(n) {

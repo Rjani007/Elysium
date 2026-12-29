@@ -3,6 +3,7 @@
 //   #/signin               sign in / create an account
 //   #/join/<code>          accept a table invite
 //   #/c/<chronicle>[/tab]  chronicle: tables, characters, NPCs, handouts, music, members
+//   #/c/<chronicle>/create the character creator
 //   #/ch/<character>       a character sheet
 //   #/t/<table>            the live table
 //   #/account              your display name, password, sign out
@@ -18,6 +19,7 @@ const routes = [
   [/^#\/signin$/, () => import('./views/auth.js'), { public: true }],
   [/^#\/reset$/, () => import('./views/auth.js'), { public: true, args: ['reset'] }],
   [/^#\/join\/([a-z0-9]+)$/i, () => import('./views/join.js')],
+  [/^#\/c\/([0-9a-f-]{36})\/create$/, () => import('./views/create.js')],
   [/^#\/c\/([0-9a-f-]{36})(?:\/(\w+))?$/, () => import('./views/chronicle.js')],
   [/^#\/ch\/([0-9a-f-]{36})$/, () => import('./views/character.js')],
   [/^#\/t\/([0-9a-f-]{36})$/, () => import('./views/table.js')],
@@ -74,11 +76,17 @@ export function topbar(...crumbs) {
     user ? el('a', { class: 'user-chip', href: '#/account', title: 'Your account' }, user.displayName || 'Account') : null);
 }
 
-// Dark Pack fan-content notice, the same wording MundusMaker carries for its V5 data.
+// Both publishers' fan-content notices. The first is the wording MundusMaker carries for its V5
+// data; the second is word for word what Chaosium's Fan Material Policy asks a website to say.
 export function footer() {
+  const link = (href, text) => el('a', { href, target: '_blank', rel: 'noopener' }, text);
   return el('footer', { class: 'site-foot' },
     el('p', {}, 'Elysium is an unofficial fan tool for Vampire: The Masquerade. Portions of the materials are the copyrights and trademarks of Paradox Interactive AB, and are used with permission. All rights reserved. For more information please visit ',
-      el('a', { href: 'https://www.worldofdarkness.com', target: '_blank', rel: 'noopener' }, 'worldofdarkness.com'), '.'));
+      link('https://www.worldofdarkness.com', 'worldofdarkness.com'), '.'),
+    el('p', {}, "This website uses trademarks and/or copyrights owned by Chaosium Inc/Moon Design Publications LLC, which are used under Chaosium Inc's ",
+      link('https://www.chaosium.com/fan-material-policy/', 'Fan Material Policy'), '. We are expressly prohibited from charging you to use or access this content. ',
+      "This website is not published, endorsed, or specifically approved by Chaosium Inc. For more information about Chaosium Inc's products, please visit ",
+      link('https://www.chaosium.com', 'www.chaosium.com'), '.'));
 }
 
 async function loadProfile(session) {

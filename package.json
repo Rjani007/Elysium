@@ -2,7 +2,7 @@
   "name": "elysium",
   "version": "0.1.0",
   "private": true,
-  "description": "An online table for Vampire: The Masquerade 5th Edition chronicles: live V5 rolls, revealed NPCs and handouts, shared music. Static site on GitHub Pages, data on Supabase.",
+  "description": "An online table for Vampire: The Masquerade 5th Edition and Call of Cthulhu 7th Edition: character creators, live rolls, revealed NPCs and handouts, shared music. Static site on GitHub Pages, data on Supabase.",
   "license": "MIT",
   "type": "module",
   "scripts": {

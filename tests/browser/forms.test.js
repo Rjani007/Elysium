@@ -132,7 +132,7 @@ test('an NPC dice pool that cannot be read is pointed out, never dropped', async
   await p.type('Physical 8\nDominate: 7\nStealth - 9\nShooting nine');
   await p.click(`button('Add NPC')`);
   const note = await p.sees(`all('dialog .form-note')[0]?.textContent`);
-  assert.match(note, /“Shooting nine”/);
+  assert.match(note, /"Shooting nine"/);
   assert.doesNotMatch(note, /Physical 8|Stealth/);
   await p.quiet();
   assert.deepEqual(await all('npcs'), [], 'nothing is made until it is right');
@@ -148,7 +148,7 @@ test('an NPC dice pool that cannot be read is pointed out, never dropped', async
 test('a new portrait replaces the old one, without what the camera wrote in it', async (t) => {
   const world = await chronicleWith(['Ana']);
   const [ana] = world.players;
-  const id = await play(ana, world, 'Isolde');
+  const id = await play(ana, world, 'Donna');
   const folder = `${world.chronicle}/characters/${id}`;
   const p = await b.open(t, ana, `#/ch/${id}`);
   // a grainy photo, larger as the WebP the site makes of it, with a camera's note (an Exif block) after its first two bytes

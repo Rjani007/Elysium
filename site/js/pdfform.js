@@ -411,7 +411,7 @@ export async function readPdf(input) {
     if (!doc.trailer.get('Root')) throw new Error('This PDF is damaged: its pages could not be found.');
     doc.startxref = 0;
   }
-  if (doc.trailer.get('Encrypt')) throw new Error('This PDF is protected with encryption, so its fields can’t be read. Save an unprotected copy and import that.');
+  if (doc.trailer.get('Encrypt')) throw new Error("This PDF is protected with encryption, so its fields can't be read. Save an unprotected copy and import that.");
   doc.size = Math.max(Number(doc.trailer.get('Size')) || 0, ...[...doc.xref.keys()].map((n) => n + 1));
   return doc;
 }

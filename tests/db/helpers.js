@@ -69,10 +69,10 @@ export async function rows(user, table, query = (q) => q) {
   return data;
 }
 
-/** A storyteller with a chronicle, plus players seated at its main table. */
-export async function chronicleWith(playerNames = ['Ana']) {
+/** A storyteller with a chronicle, plus players seated at its main table. Vampire unless told otherwise. */
+export async function chronicleWith(playerNames = ['Ana'], system = null) {
   const st = await newUser('Storyteller');
-  const chronicle = await rpc(st, 'create_chronicle', { p_name: 'Test Chronicle' });
+  const chronicle = await rpc(st, 'create_chronicle', { p_name: 'Test Chronicle', ...(system ? { p_system: system } : {}) });
   const [table] = await rows(st, 'game_tables', (q) => q.eq('chronicle_id', chronicle));
   const [invite] = await rows(st, 'table_invites', (q) => q.eq('table_id', table.id));
   const players = [];
@@ -81,7 +81,7 @@ export async function chronicleWith(playerNames = ['Ana']) {
     await rpc(p, 'join_table', { p_code: invite.code });
     players.push(p);
   }
-  return { st, chronicle, table: table.id, code: invite.code, players };
+  return { st, chronicle, table: table.id, code: invite.code, players, system: system ?? 'vtm5' };
 }
 
 export const sheet = (overrides = {}) => ({
@@ -91,6 +91,19 @@ export const sheet = (overrides = {}) => ({
   disciplines: [{ name: 'Potence', rating: 2, powers: [] }, { name: 'Celerity', rating: 1, powers: [] }],
   specialties: [{ skill: 'Brawl', name: 'Grappling' }],
   health: { superficial: 0, aggravated: 0 }, willpower: { superficial: 0, aggravated: 0 },
+  ...overrides,
+});
+
+/** An investigator's sheet, in MundusMaker's coc7 shape. */
+export const investigator = (overrides = {}) => ({
+  era: '1920s', age: 34, occupation: { name: 'Librarian', creditRange: [9, 35] },
+  characteristics: { STR: 50, CON: 60, SIZ: 65, DEX: 55, APP: 50, INT: 70, POW: 60, EDU: 80 },
+  luck: 45, hp: { max: 12, current: 12 }, mp: { max: 12, current: 12 }, san: { start: 60, current: 60, max: 99 },
+  build: 0, damageBonus: '+1d4', move: 8, dodge: 27,
+  skills: [{ name: 'Library Use', value: 70, occupational: true }, { name: 'Credit Rating', value: 20, occupational: true },
+    { name: 'Firearms (Handgun)', value: 40, occupational: false }],
+  weapons: [{ name: '.38 revolver', skill: 20, skillName: 'Firearms (Handgun)', damage: '1D10', range: '15 yd', attacks: '1 (3)', ammo: '6', malf: '100' }],
+  gear: [{ name: 'Lamp' }], fellows: [], backstory: { traits: 'Never late' }, development: { log: [] }, notes: '',
   ...overrides,
 });
 

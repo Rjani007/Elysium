@@ -176,7 +176,7 @@ test('invites: bad codes fail plainly, new codes retire old ones', async () => {
   const late = await newUser('Late');
   await refused(rpc(late, 'join_table', { p_code: 'nope' }), /not valid/);
   const info = await rpc(late, 'invite_info', { p_code: ` ${code.toUpperCase()} ` });
-  assert.deepEqual(info, [{ chronicle_name: 'Test Chronicle', table_name: 'Main table' }]);
+  assert.deepEqual(info, [{ chronicle_name: 'Test Chronicle', table_name: 'Main table', system: 'vtm5' }]);
   const fresh = await rpc(st, 'regenerate_invite', { p_table: table });
   await refused(rpc(late, 'join_table', { p_code: code }), /not valid/);
   await rpc(late, 'join_table', { p_code: fresh });
