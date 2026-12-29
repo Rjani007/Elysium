@@ -22,8 +22,8 @@ character:
 Changes to a sheet are saved as they are made and show at the table right away. After the session
 a character can be exported to MundusMaker again.
 
-All dice are rolled on the server, which also works out the results. A roll can be private, so
-that only the storyteller sees it.
+All dice are rolled on the server, which also works out the results. A private roll is shown only
+to the player who made it and the storyteller.
 
 - Vampire: click traits on the sheet to build a pool, then add a specialty, Blood Surge, a
   modifier or a Difficulty. Hunger dice, messy criticals and bestial failures are counted.
